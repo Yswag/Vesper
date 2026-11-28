@@ -39,7 +39,8 @@ import {
   type PageFrame,
   type PageRender,
 } from "../engine/pagefiles"
-import { cachedChapterImageKeys, openChapterCache, sweepPageCache } from "../engine/pagecache"
+import { cachedPageList, openChapterCache, sweepPageCache } from "../engine/pagecache"
+import { createEmitter } from "../engine/emitter"
 import { readBytes } from "../engine/fs"
 import { createPageCache } from "../engine/pageimages"
 import { halfRect, halfSuffix, slotAspect, type SlotHalf } from "../engine/pageslots"
@@ -178,6 +179,7 @@ export interface ChapterSession {
   imageKey(index: number): string
   aspectOf(index: number): number | null
   subscribeAspects(listener: (index: number, aspect: number) => void): () => void
+  subscribeOutdated(listener: () => void): () => void
   renderOf(index: number, half?: SlotHalf): PageRender | null
   pageImage(index: number): Promise<Uint8Array>
   loadPage(
@@ -337,7 +339,7 @@ export interface ComicLibrary {
   categoryParts(sourceKey: string): Promise<CategoryPart[]>
   categoryOptionRows(sourceKey: string, target: JumpTarget): Promise<CategoryOptionRow[]>
   comic(ref: ComicRef, opts?: { background?: boolean; fresh?: boolean }): Promise<ComicPage>
-  chapter(ref: ChapterRef): Promise<ChapterSession>
+  chapter(ref: ChapterRef, opts?: { preferCachedList?: boolean }): Promise<ChapterSession>
   prefetchChapter(ref: ChapterRef, pages: number): Promise<void>
   releasePrefetched(): void
   resume(ref: ComicRef): ResumePoint | null
@@ -360,6 +362,10 @@ function requireSource(key: string): InstalledSource {
   if (!source) throw new Error(t("sources.notFound", { key }))
   if (!isReady(source)) throw new Error(source.error ?? t("sources.notLoaded", { name: source.stored.name }))
   return source
+}
+
+function sameImageKeys(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((key, index) => key === b[index])
 }
 
 function handleOf(key: string): { source: InstalledSource; handle: SourceHandle } {
@@ -605,18 +611,24 @@ export function createComicLibrary(): ComicLibrary {
   }
 
   let activeChapterDir: string | null = null
+  const refreshedLists = new Map<string, string[]>()
 
-  async function openChapter(ref: ChapterRef): Promise<ChapterSession> {
+  async function openChapter(ref: ChapterRef, opts?: { preferCachedList?: boolean }): Promise<ChapterSession> {
     const key = { sourceKey: ref.sourceKey, comicId: ref.comicId, epId: ref.epId }
     if (isOfflineReadable(key)) return createOfflineSession(key)
 
     const { handle } = handleOf(ref.sourceKey)
-    const cachedKeys = cachedChapterImageKeys(key)
-    const usableKeys = cachedKeys !== null && (handle.acceptsImageKeys?.(cachedKeys) ?? true) ? cachedKeys : null
-    if (cachedKeys && usableKeys === null) log("debug", "reader", `${ref.epId} 的磁碟圖片鍵是舊格式，重問源`)
-    if (usableKeys) log("debug", "reader", `${ref.epId} 整話命中磁碟（${usableKeys.length} 頁），不問源`)
-    const imageKeys = usableKeys ?? (await handle.chapter(ref.comicId, ref.epId))
-    const chapterCache = openChapterCache(key, imageKeys)
+    const id = chapterIdOf(ref)
+    const refreshed = refreshedLists.get(id)
+    refreshedLists.delete(id)
+    const cached = refreshed ? null : cachedPageList(key)
+    const usable = cached && (handle.acceptsImageKeys?.(cached.imageKeys) ?? true) ? cached : null
+    if (cached && !usable) log("debug", "reader", `${ref.epId} 的磁碟圖片鍵是舊格式，重問源`)
+    if (usable?.complete) log("debug", "reader", `${ref.epId} 整話命中磁碟（${usable.imageKeys.length} 頁），不問源`)
+    const quick = usable !== null && (usable.complete || opts?.preferCachedList === true) ? usable : null
+    const openedKeys = refreshed ?? quick?.imageKeys ?? (await handle.chapter(ref.comicId, ref.epId))
+    let imageKeys = openedKeys
+    const chapterCache = openChapterCache(key, openedKeys)
     const renderDir = chapterCache.dir
     const pageIndex = chapterCache.pages
     activeChapterDir = renderDir
@@ -637,9 +649,16 @@ export function createComicLibrary(): ComicLibrary {
       if (imageKey === undefined) throw new Error(t("common.pageMissing", { n: index + 1, total: imageKeys.length }))
       return imageKey
     }
+    const diskName = (index: number): string => {
+      const current = pageName(index, imageKeyOf(index))
+      if (imageKeys === openedKeys || pageIndex.find(current) !== null) return current
+      const opened = pageName(index, openedKeys[index])
+      return pageIndex.find(opened) !== null ? opened : current
+    }
+    let listing: Promise<void> | null = null
     const retry = handle.imageRetry({ signal: controller.signal })
     const loadPageBytes = async (index: number) => {
-      const name = pageName(index, imageKeyOf(index))
+      const name = diskName(index)
       const hit = pageIndex.find(name)
       const cached = hit ? readBytes(hit) : null
       if (cached) {
@@ -648,6 +667,7 @@ export function createComicLibrary(): ComicLibrary {
         return cached
       }
       if (hit) pageIndex.forget(name)
+      if (listing) await listing
       const bytes = await readerImageBytes(
         {
           ...key,
@@ -700,7 +720,7 @@ export function createComicLibrary(): ComicLibrary {
       if (!hardwareSharpenEnabled) {
         const ready = renders.get(String(index))
         if (ready) return ready
-        const name = pageName(index, imageKeyOf(index))
+        const name = diskName(index)
         const hit = pageIndex.find(name)
         const aspect = hit ? aspectOfFile(hit) : null
         if (hit && aspect !== null) {
@@ -720,7 +740,7 @@ export function createComicLibrary(): ComicLibrary {
       const aspect = decoded.width / decoded.height
       aspects.set(index, aspect)
 
-      const name = pageName(index, imageKeyOf(index))
+      const name = diskName(index)
       const target = hardwareSharpenEnabled && frame
         ? planUpscale(halfRect(decoded.width, decoded.height, half), displayPixels(frame, slotAspect(aspect, half)))
         : null
@@ -775,6 +795,33 @@ export function createComicLibrary(): ComicLibrary {
       return memoRender(index, render)
     }
 
+    const outdated = createEmitter()
+    if (quick && !quick.complete) {
+      listing = handle.chapter(ref.comicId, ref.epId).then(
+        fresh => {
+          listing = null
+          if (disposed || sameImageKeys(fresh, openedKeys)) return
+          if (fresh.length === openedKeys.length) {
+            imageKeys = fresh
+            chapterCache.saveImageKeys(
+              fresh.map((imageKey, index) =>
+                pageIndex.find(pageName(index, openedKeys[index])) !== null ? openedKeys[index] : imageKey
+              )
+            )
+            return
+          }
+          chapterCache.saveImageKeys(fresh)
+          log("debug", "reader", `${ref.epId} 頁數從 ${openedKeys.length} 變成 ${fresh.length}，重開`)
+          refreshedLists.set(id, fresh)
+          outdated.emit()
+        },
+        error => {
+          listing = null
+          if (!disposed) log("debug", "reader", `${ref.epId} 背景更新頁面清單失敗，沿用磁碟清單`, error)
+        }
+      )
+    }
+
     return {
       ref,
       title: ref.epId,
@@ -785,6 +832,7 @@ export function createComicLibrary(): ComicLibrary {
       imageKey: index => imageKeyOf(index),
       aspectOf: index => aspects.get(index),
       subscribeAspects: aspects.subscribe,
+      subscribeOutdated: outdated.subscribe,
       renderOf,
       pageImage: loadPageBytes,
       loadPage,
@@ -885,14 +933,14 @@ export function createComicLibrary(): ComicLibrary {
 
     readerChapters: page => readerChaptersOf(page.chapters),
 
-    chapter: async ref => {
+    chapter: async (ref, opts) => {
       if (handoff && handoff.id === chapterIdOf(ref)) {
         const pending = handoff.session
         handoff = null
         const taken = await pending
         if (taken) return taken
       }
-      return openChapter(ref)
+      return openChapter(ref, opts)
     },
 
     prefetchChapter: async (ref, pages) => {

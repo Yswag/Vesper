@@ -531,7 +531,10 @@ function ReaderContent({
     restored.current = !restoringEntry
     void (async () => {
       try {
-        const result = await comicLibrary().chapter({ sourceKey, comicId, epId: currentEpId })
+        const result = await comicLibrary().chapter(
+          { sourceKey, comicId, epId: currentEpId },
+          { preferCachedList: true }
+        )
         opened = result
         if (!alive) {
           result.dispose()
@@ -588,6 +591,17 @@ function ReaderContent({
       }
     }
   }, [sourceKey, comicId, currentEpId, reloadKey])
+
+  useEffect(() => {
+    if (!session) return
+    return session.subscribeOutdated(() => {
+      const page = focusEpRef.current === currentEpId ? leadingPageRef.current : null
+      entryEpId.current = currentEpId
+      entryPage.current = page ?? undefined
+      entryPending.current = true
+      setReloadKey(key => key + 1)
+    })
+  }, [session, currentEpId])
 
 
   useEffect(() => {

@@ -81,6 +81,7 @@ export function createOfflineSession(key: OfflineKey): ChapterSession {
     imageKey: imageKeyOf,
     aspectOf: index => aspects.get(index),
     subscribeAspects: aspects.subscribe,
+    subscribeOutdated: () => () => {},
     renderOf: (index, half) =>
       (half ? renders.get(`${index}${halfSuffix(half)}`) : undefined) ?? renders.get(String(index)) ?? null,
     pageImage: loadPageBytes,

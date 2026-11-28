@@ -19,15 +19,21 @@ export function chapterCacheDir(
   return join(root, Convert.hexEncode(Convert.md5(Convert.encodeUtf8(key))).slice(0, 16))
 }
 
-export function cachedChapterImageKeys(
+export interface CachedPageList {
+  imageKeys: string[]
+  complete: boolean
+}
+
+export function cachedPageList(
   ref: { sourceKey: string; comicId: string; epId: string },
   root: string = pageCacheRoot()
-): string[] | null {
+): CachedPageList | null {
   const dir = chapterCacheDir(ref, root)
   const imageKeys = readImageKeys(dir)
   if (!imageKeys) return null
   const pages = createPageIndex(dir)
-  return imageKeys.every((key, index) => pages.find(pageName(index, key)) !== null) ? imageKeys : null
+  const complete = imageKeys.every((key, index) => pages.find(pageName(index, key)) !== null)
+  return { imageKeys, complete }
 }
 
 function readImageKeys(dir: string): string[] | null {
@@ -53,6 +59,7 @@ export interface ChapterCache {
   readonly pages: PageIndex
   bytes(): number
   account(size: number): void
+  saveImageKeys(imageKeys: string[]): void
   close(): void
 }
 
@@ -81,6 +88,9 @@ export function openChapterCache(
     account: size => {
       used += size
       files += 1
+    },
+    saveImageKeys: next => {
+      if (exists(dir)) writeImageKeys(dir, next)
     },
     close: () => {
       if (!exists(dir)) return
