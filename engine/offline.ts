@@ -311,7 +311,6 @@ export function debugChapterListReads(): number {
 
 function chapterListMtime(path: string): number {
   try {
-    if (!FileManager.existsSync(path)) return NO_LIST_FILE
     const value = Number(FileManager.statSync(path).modificationDate ?? 0)
     return Number.isFinite(value) ? value : NO_LIST_FILE
   } catch {

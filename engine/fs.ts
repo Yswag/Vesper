@@ -43,14 +43,13 @@ export function exists(path: string): boolean {
 
 export function ensureDir(path: string) {
   try {
-    if (!FileManager.existsSync(path)) FileManager.createDirectorySync(path, true)
+    FileManager.createDirectorySync(path, true)
   } catch {
   }
 }
 
 export function readText(path: string): string | null {
   try {
-    if (!FileManager.existsSync(path)) return null
     return FileManager.readAsStringSync(path)
   } catch {
     return null
@@ -59,7 +58,6 @@ export function readText(path: string): string | null {
 
 export function readBytes(path: string): Uint8Array | null {
   try {
-    if (!FileManager.existsSync(path)) return null
     const raw = FileManager.readAsBytesSync(path) as unknown
     if (raw instanceof Uint8Array) return raw
     if (raw instanceof ArrayBuffer) return new Uint8Array(raw)
@@ -94,7 +92,6 @@ export function writeText(path: string, contents: string): boolean {
 
 export function remove(path: string): boolean {
   try {
-    if (!FileManager.existsSync(path)) return false
     FileManager.removeSync(path)
     return true
   } catch {
@@ -104,7 +101,6 @@ export function remove(path: string): boolean {
 
 export function listDir(path: string): string[] {
   try {
-    if (!FileManager.existsSync(path)) return []
     return FileManager.readDirectorySync(path)
   } catch {
     return []

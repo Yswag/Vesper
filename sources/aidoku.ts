@@ -237,10 +237,12 @@ export function installedSources(): InstalledSource[] {
   return listDir(root).map(sourceId => {
     const key = keyOf(sourceId)
     const installed = installedOf(key)
+    let manifest: any = null
     let meta: SourceMeta | undefined
     let error: string | undefined
     try {
-      meta = metaOf(manifestOf(key), key)
+      manifest = manifestOf(key)
+      meta = metaOf(manifest, key)
     } catch (failure) {
       error = failure instanceof Error ? failure.message : String(failure)
     }
@@ -256,7 +258,7 @@ export function installedSources(): InstalledSource[] {
       updatedAt: installed.installedAt ?? 0,
       enabled: installed.enabled !== false,
       iconUrl: iconOf(key, installed),
-      settings: settingsOf(key),
+      settings: settingsFrom(installed),
     }
     return {
       stored,
@@ -264,7 +266,7 @@ export function installedSources(): InstalledSource[] {
       meta,
       capabilities: capabilitiesOf(),
       error,
-      settingsSpec: settingsSpecOf(key),
+      settingsSpec: settingsSpecFrom(key, manifest),
     }
   })
 }
@@ -579,7 +581,7 @@ function languageSpecOf(manifest: any): Pick<AidokuSettingsSpec, "languages" | "
   return { languages: codes, singleLanguage: single, defaultLanguages: single ? defaults.slice(0, 1) : defaults }
 }
 
-export function settingsSpecOf(key: string): AidokuSettingsSpec {
+function settingsSpecFrom(key: string, manifest: any): AidokuSettingsSpec {
   const spec = parseSettingsSpec(readJson(join(payloadDir(key), "settings.json")))
   let language: Pick<AidokuSettingsSpec, "languages" | "singleLanguage" | "defaultLanguages"> = {
     languages: [],
@@ -587,15 +589,28 @@ export function settingsSpecOf(key: string): AidokuSettingsSpec {
     defaultLanguages: [],
   }
   try {
-    language = languageSpecOf(manifestOf(key))
+    if (manifest) language = languageSpecOf(manifest)
   } catch {
   }
   return { ...spec, ...language }
 }
 
-export function settingsOf(key: string): Record<string, unknown> {
-  const settings = installedOf(key).settings
+export function settingsSpecOf(key: string): AidokuSettingsSpec {
+  let manifest: any = null
+  try {
+    manifest = manifestOf(key)
+  } catch {
+  }
+  return settingsSpecFrom(key, manifest)
+}
+
+function settingsFrom(installed: InstallRecord): Record<string, unknown> {
+  const settings = installed.settings
   return settings && typeof settings === "object" ? settings : {}
+}
+
+export function settingsOf(key: string): Record<string, unknown> {
+  return settingsFrom(installedOf(key))
 }
 
 export function setSetting(key: string, id: string, value: unknown): void {
