@@ -56,7 +56,20 @@ export function createPageAspects(): PageAspects {
   }
 }
 
-type ImageExtension = "jpg" | "png" | "webp" | "gif" | "bin"
+type ImageExtension = "jpg" | "png" | "webp" | "gif" | "avif" | "heic" | "heif" | "bin"
+
+const HEIF_BRANDS: Record<string, ImageExtension> = {
+  avif: "avif",
+  avis: "avif",
+  heic: "heic",
+  heix: "heic",
+  heim: "heic",
+  heis: "heic",
+  hevc: "heic",
+  hevx: "heic",
+  mif1: "heif",
+  msf1: "heif",
+}
 
 const SIGNATURES: Array<{ extension: Exclude<ImageExtension, "bin">; bytes: number[] }> = [
   { extension: "jpg", bytes: [0xff, 0xd8, 0xff] },
@@ -82,8 +95,15 @@ function isWebp(bytes: Uint8Array): boolean {
   return true
 }
 
+function heifExtension(bytes: Uint8Array): ImageExtension | null {
+  if (bytes.length < 12 || String.fromCharCode(...bytes.slice(4, 8)) !== "ftyp") return null
+  return HEIF_BRANDS[String.fromCharCode(...bytes.slice(8, 12))] ?? null
+}
+
 function sniffImageExtension(bytes: Uint8Array): ImageExtension {
   if (isWebp(bytes)) return "webp"
+  const heif = heifExtension(bytes)
+  if (heif) return heif
   for (const signature of SIGNATURES) {
     if (startsWith(bytes, signature.bytes)) return signature.extension
   }
