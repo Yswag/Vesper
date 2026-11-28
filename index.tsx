@@ -34,7 +34,7 @@ async function run() {
 
   await ensureFileAccess()
 
-  installLocaleSetting(Device.systemLocales)
+  await installLocaleSetting(Device.systemLocales)
 
   reloadLibraryFromDisk()
 

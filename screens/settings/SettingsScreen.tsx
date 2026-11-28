@@ -135,7 +135,7 @@ export function SettingsScreen() {
             ...LOCALE_IDS.map(id => ({ value: id, text: LOCALE_SELF_NAMES[id] })),
           ]}
           onChanged={next => {
-            if (isLocaleSetting(next)) applyLocaleSetting(next, Device.systemLocales)
+            if (isLocaleSetting(next)) void applyLocaleSetting(next, Device.systemLocales)
           }}
         />
         <Divider padding={{ leading: rowSeparatorInset }} />

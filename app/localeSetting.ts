@@ -1,5 +1,5 @@
 import { kv } from "../engine/storage"
-import { LOCALE_IDS, detectLocale, setInitialLocale, setLocale, type LocaleId } from "../i18n"
+import { LOCALE_IDS, detectLocale, prepareLocale, setInitialLocale, setLocale, type LocaleId } from "../i18n"
 
 export type LocaleSetting = "system" | LocaleId
 
@@ -28,11 +28,15 @@ export function resolveLocale(setting: LocaleSetting, systemLocales: readonly st
   return setting === "system" ? detectLocale(systemLocales) : setting
 }
 
-export function installLocaleSetting(systemLocales: readonly string[]): void {
-  setInitialLocale(resolveLocale(getLocaleSetting(), systemLocales))
+export async function installLocaleSetting(systemLocales: readonly string[]): Promise<void> {
+  const locale = resolveLocale(getLocaleSetting(), systemLocales)
+  await prepareLocale(locale)
+  setInitialLocale(locale)
 }
 
-export function applyLocaleSetting(setting: LocaleSetting, systemLocales: readonly string[]): void {
+export async function applyLocaleSetting(setting: LocaleSetting, systemLocales: readonly string[]): Promise<void> {
   kv.set(LOCALE_SETTING_KEY, setting)
-  setLocale(resolveLocale(setting, systemLocales))
+  const locale = resolveLocale(setting, systemLocales)
+  await prepareLocale(locale)
+  setLocale(locale)
 }

@@ -1,5 +1,5 @@
 import { DEFAULT_LOCALE, type LocaleId } from "./locale"
-import { dictionaries, type Message, type MessageKey } from "./strings"
+import { defaultDictionary, loadDictionary, type Message, type MessageKey, type Translations } from "./strings"
 
 export { DEFAULT_LOCALE, LOCALE_IDS, detectLocale } from "./locale"
 export type { LocaleId } from "./locale"
@@ -8,6 +8,8 @@ export type { MessageKey } from "./strings"
 export type MessageParams = Record<string, string | number>
 
 let current: LocaleId = DEFAULT_LOCALE
+const dictionaries: Partial<Record<LocaleId, Translations>> = { [DEFAULT_LOCALE]: defaultDictionary }
+const loading = new Map<LocaleId, Promise<void>>()
 const listeners = new Set<() => void>()
 const changeListeners = new Set<(locale: LocaleId) => void>()
 
@@ -28,6 +30,28 @@ const cache = new Map<string, CachedMessage>()
 
 export function getLocale(): LocaleId {
   return current
+}
+
+export function prepareLocale(locale: LocaleId): Promise<void> {
+  if (dictionaries[locale]) return Promise.resolve()
+  let task = loading.get(locale)
+  if (!task) {
+    task = loadDictionary(locale).then(
+      dictionary => {
+        dictionaries[locale] = dictionary
+        if (locale === current) {
+          cache.clear()
+          for (const listener of [...listeners]) listener()
+        }
+      },
+      error => {
+        loading.delete(locale)
+        throw error
+      }
+    )
+    loading.set(locale, task)
+  }
+  return task
 }
 
 export function setInitialLocale(locale: LocaleId): void {
