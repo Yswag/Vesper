@@ -20,7 +20,8 @@ import {
   type OfflineStatus,
   type ReaderChapter,
 } from "../engine/offline"
-import { clearUpscaleCache, planUpscale, sharpenImage } from "../engine/upscale"
+import { clearUpscaleCache, sharpenImage } from "../engine/sharpen"
+import { planUpscale } from "../engine/upscalePlan"
 import {
   getPrefetchPages,
   getReaderSettings,

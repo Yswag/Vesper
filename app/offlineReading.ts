@@ -11,7 +11,8 @@ import {
   type PageFrame,
 } from "../engine/pagefiles"
 import { halfRect, halfSuffix, slotAspect, type SlotHalf } from "../engine/pageslots"
-import { planUpscale, sharpenImage } from "../engine/upscale"
+import { sharpenImage } from "../engine/sharpen"
+import { planUpscale } from "../engine/upscalePlan"
 import { getReaderSettings } from "../library/readerSettings"
 import { log } from "../engine/log"
 import { hasPro } from "../engine/pro"

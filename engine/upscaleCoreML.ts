@@ -4,7 +4,7 @@ import { join } from "../engine/fs"
 import { encodeRGBAToJPEG, jpegEncoderAvailable } from "./jpegEncode"
 import { log } from "./log"
 
-import type { UpscaleTarget } from "./upscale"
+import type { UpscaleTarget } from "./upscalePlan"
 
 const TILE = 512
 const PAD = 16

@@ -53,7 +53,7 @@ import {
 } from "../../library/readerSettings"
 import { isOfflineReadable } from "../../app/offlineReading"
 import { groupChapters, resolveInitialGroupName, type ChapterGroup } from "./chapterGrouping"
-import { clearUpscaleCache, disposeUpscaleEngine } from "../../engine/upscale"
+import { clearUpscaleCache, disposeUpscaleEngine } from "../../engine/sharpen"
 
 const TURN_ANIM = Animation.spring({ duration: 0.15, bounce: 0 })
 const PREPARE_DELAY = 400
