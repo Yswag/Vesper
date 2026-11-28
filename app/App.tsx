@@ -13,12 +13,21 @@ import { setInstallListener } from "./installLink"
 import { checkSourceUpdates, sourceUpdateCount, subscribeSourceUpdates } from "./sourceUpdates"
 import { updatesScheduler } from "./updates"
 import { addRepository } from "../sources/registry"
-import { BookshelfScreen } from "../screens/bookshelf/BookshelfScreen"
-import { RepositoryDetailScreen } from "../screens/settings/RepositoryDetailScreen"
-import { BrowseScreen } from "../screens/browse/BrowseScreen"
+import { lazyScreen } from "./lazyScreen"
 import { HomeScreen } from "../screens/home/HomeScreen"
-import { SearchScreen } from "../screens/search/SearchScreen"
-import { SettingsScreen } from "../screens/settings/SettingsScreen"
+
+const BookshelfScreen = lazyScreen("BookshelfScreen", () =>
+  import("../screens/bookshelf/BookshelfScreen").then(module => module.BookshelfScreen)
+)
+const BrowseScreen = lazyScreen("BrowseScreen", () =>
+  import("../screens/browse/BrowseScreen").then(module => module.BrowseScreen)
+)
+const SettingsScreen = lazyScreen("SettingsScreen", () =>
+  import("../screens/settings/SettingsScreen").then(module => module.SettingsScreen)
+)
+const SearchScreen = lazyScreen("SearchScreen", () =>
+  import("../screens/search/SearchScreen").then(module => module.SearchScreen)
+)
 
 export function App({ pendingInstall = null }: {
   pendingInstall?: string | null
@@ -94,6 +103,7 @@ export function App({ pendingInstall = null }: {
       )
       setToastShown(true)
       switchToTab(3)
+      const { RepositoryDetailScreen } = await import("../screens/settings/RepositoryDetailScreen")
       await Navigation.present({
         element: (
           <ThemedNavigationStack>
