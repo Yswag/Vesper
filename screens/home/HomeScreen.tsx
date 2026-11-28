@@ -20,8 +20,14 @@ import { launchResumeReader } from "../shared/ResumeReaderScreen"
 import { canOpenComicDetail, progressDetailDestination, ProgressMenuItems } from "../shared/progressActions"
 import { PageBackground, useResolvedColorScheme, useTint } from "../../app/theme"
 import { getBangumiHomeFeed, type BangumiSubject } from "../../engine/bangumi"
-import { BangumiDetailScreen } from "./BangumiDetailScreen"
-import { HistoryScreen } from "./HistoryScreen"
+import { lazyScreen } from "../../app/lazyScreen"
+
+const BangumiDetailScreen = lazyScreen("BangumiDetailScreen", () =>
+  import("./BangumiDetailScreen").then(module => module.BangumiDetailScreen)
+)
+const HistoryScreen = lazyScreen("HistoryScreen", () =>
+  import("./HistoryScreen").then(module => module.HistoryScreen)
+)
 
 function carouselWidthProbe(onWidth: (width: number) => void) {
   return (

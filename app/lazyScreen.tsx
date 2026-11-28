@@ -3,13 +3,13 @@ import { ProgressView, ZStack, useEffect, useState, type VirtualNode } from "scr
 import { log } from "../engine/log"
 import { PageBackground } from "./theme"
 
-type Screen<P> = (props: P) => VirtualNode
+type Screen = (props: any) => VirtualNode
 
-export function lazyScreen<P extends object>(name: string, load: () => Promise<Screen<P>>): Screen<P> {
-  let loaded: Screen<P> | null = null
-  let pending: Promise<Screen<P>> | null = null
+export function lazyScreen<S extends Screen>(name: string, load: () => Promise<S>): S {
+  let loaded: S | null = null
+  let pending: Promise<S> | null = null
 
-  const ensure = (): Promise<Screen<P>> => {
+  const ensure = (): Promise<S> => {
     pending ??= load().then(
       screen => {
         loaded = screen
@@ -24,8 +24,8 @@ export function lazyScreen<P extends object>(name: string, load: () => Promise<S
     return pending
   }
 
-  function LazyScreen(props: P) {
-    const [screen, setScreen] = useState<Screen<P> | null>(() => loaded)
+  function LazyScreen(props: Parameters<S>[0]) {
+    const [screen, setScreen] = useState<S | null>(() => loaded)
 
     useEffect(() => {
       if (screen) return
@@ -53,5 +53,5 @@ export function lazyScreen<P extends object>(name: string, load: () => Promise<S
     return <Loaded {...props} />
   }
 
-  return LazyScreen
+  return LazyScreen as S
 }

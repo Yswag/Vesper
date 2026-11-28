@@ -9,13 +9,15 @@ import { useSubscription } from "../../app/useSubscription"
 import { subscribe as subscribeLocale, t, type MessageKey } from "../../i18n"
 import { ExitToolbar } from "../../components/ExitToolbar"
 import { SourceAvatar } from "../../components/SourceAvatar"
-import { SourceScreen } from "./SourceScreen"
-import { SourceListScreen } from "../settings/SourceListScreen"
-import { RepositoryListScreen } from "../settings/RepositoryListScreen"
-import { SourceDetailScreen } from "../settings/SourceDetailScreen"
-import { SourceSettingsScreen } from "../settings/SourceSettingsScreen"
-import { AidokuSettingsScreen } from "../settings/AidokuSettingsScreen"
-import { SourceAccountScreen } from "../settings/SourceAccountScreen"
+import { lazyScreen } from "../../app/lazyScreen"
+import {
+  AidokuSettingsScreen,
+  RepositoryListScreen,
+  SourceAccountScreen,
+  SourceDetailScreen,
+  SourceListScreen,
+  SourceSettingsScreen,
+} from "../settings/lazy"
 import { accountSpec, findSource, hasAidokuSettings, setSourceEnabled, type SourceKind } from "../../sources/registry"
 import { PageBackground } from "../../app/theme"
 import { Chip } from "../../design/chip"
@@ -26,6 +28,10 @@ import { EmptyState } from "../../design/status"
 import { matchesQuery, searchToolbarItem, useToolbarSearch } from "../../design/search"
 import { Footnote } from "../../design/text"
 import { cardGap, pageInsets, rowPadding, sourceIconSize } from "../../design/tokens"
+
+const SourceScreen = lazyScreen("SourceScreen", () =>
+  import("./SourceScreen").then(module => module.SourceScreen)
+)
 
 type SourcePage = "settings" | "aidokuSettings" | "account" | "detail"
 

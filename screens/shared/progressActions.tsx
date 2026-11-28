@@ -3,7 +3,11 @@ import { Button, Group, VStack, type VirtualNode } from "scripting"
 import type { ResumeEntry } from "../../app/shelf"
 import { t } from "../../i18n"
 import type { Progress } from "../../library/bookshelf"
-import { ComicDetailScreen } from "./ComicDetailScreen"
+import { lazyScreen } from "../../app/lazyScreen"
+
+const ComicDetailScreen = lazyScreen("ComicDetailScreen", () =>
+  import("./ComicDetailScreen").then(module => module.ComicDetailScreen)
+)
 
 export function canOpenComicDetail(shown: Pick<ResumeEntry, "source">): boolean {
   return shown.source === "present"

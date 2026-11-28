@@ -26,13 +26,15 @@ import { formatBytes } from "../../engine/format"
 import { LOCALE_IDS, subscribe as subscribeLocale, t } from "../../i18n"
 import { allSources, reloadRegistry, subscribeSources } from "../../sources/registry"
 import { listDownloads, subscribeDownloads } from "../../sources/downloads"
-import { DownloadScreen } from "./DownloadScreen"
-import { ImageCacheSettingsScreen } from "./ImageCacheSettingsScreen"
-import { LogScreen } from "./LogScreen"
-import { MiniHubSettingsScreen } from "./MiniHubSettingsScreen"
-import { SourceListScreen } from "./SourceListScreen"
-import { ThemeSettingsScreen } from "./ThemeSettingsScreen"
-import { ContentLanguageScreen } from "./ContentLanguageScreen"
+import {
+  ContentLanguageScreen,
+  DownloadScreen,
+  ImageCacheSettingsScreen,
+  LogScreen,
+  MiniHubSettingsScreen,
+  SourceListScreen,
+  ThemeSettingsScreen,
+} from "./lazy"
 import scriptJson from "../../script.json"
 
 export function SettingsScreen() {
