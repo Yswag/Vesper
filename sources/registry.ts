@@ -36,6 +36,7 @@ export interface InstalledSource {
   settingsSpec?: aidoku.AidokuSettingsSpec
   language?: string
   manualDisabled?: boolean
+  configurable?: boolean
   error?: string
 }
 
@@ -53,6 +54,7 @@ const bus = createEmitter({
 
 aidoku.setStateListener(() => sourceStateChanged())
 mihon.setStateListener(() => sourceStateChanged())
+mihon.setRecordsListener(() => reloadMihonSources())
 subscribeContentLanguages(() => reloadMihonSources())
 
 function sourceStateChanged() {
@@ -284,7 +286,7 @@ export function hasAidokuSettings(source: InstalledSource): boolean {
 }
 
 export function hasMihonSettings(source: InstalledSource): boolean {
-  return mihon.isMihon(source) && !source.error
+  return mihon.isMihon(source) && !source.error && source.configurable !== false
 }
 
 export function updateAidokuSetting(key: string, id: string, value: unknown) {

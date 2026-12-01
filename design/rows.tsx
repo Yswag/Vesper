@@ -246,18 +246,24 @@ export function FieldRow({
   iconColor = "secondaryLabel",
   value,
   prompt,
+  secure = false,
   onChanged,
 }: {
   icon: string
   iconColor?: RowColor
   value: string
   prompt?: string
+  secure?: boolean
   onChanged: (value: string) => void
 }) {
   return (
     <HStack spacing={14} padding={rowPadding} alignment="center">
       <IconBadge icon={icon} color={iconColor} />
-      <TextField title="" prompt={prompt} value={value} textFieldStyle="plain" onChanged={onChanged} />
+      {secure ? (
+        <SecureField title="" prompt={prompt} value={value} onChanged={onChanged} />
+      ) : (
+        <TextField title="" prompt={prompt} value={value} textFieldStyle="plain" onChanged={onChanged} />
+      )}
     </HStack>
   )
 }

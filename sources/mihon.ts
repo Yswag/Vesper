@@ -104,6 +104,7 @@ export interface MihonSource {
   lang: string
   baseUrl: string
   supportsLatest: boolean
+  configurable?: boolean
   nsfw: null
 }
 
@@ -253,6 +254,7 @@ async function call<T>(
 export async function sources(apkKey: string): Promise<MihonSource[]> {
   const list = await call<MihonSource[]>(apkKey, "sources")
   sourceLists.set(apkKey, list)
+  rememberConfigurable(apkKey, list)
   return list
 }
 
@@ -419,6 +421,7 @@ interface ChildRecord {
   name: string
   lang: string
   baseUrl: string
+  configurable?: boolean
 }
 
 interface InstallRecord {
@@ -501,8 +504,29 @@ function childSource(packageKey: string, record: InstallRecord, child: ChildReco
     enabled,
     manualDisabled,
     language: child.lang,
+    configurable: child.configurable,
     meta: { className: "", key, name, version, minAppVersion: "", url: child.baseUrl },
   }
+}
+
+function configurableOf(child: MihonSource | undefined): boolean | undefined {
+  return typeof child?.configurable === "boolean" ? child.configurable : undefined
+}
+
+function rememberConfigurable(apkKey: string, list: MihonSource[]): void {
+  const packageKey = packageKeyOf(apkKey)
+  if (!exists(join(dirOf(packageKey), "installed.json"))) return
+  const record = installedOf(packageKey)
+  let changed = false
+  const children = (record.sources ?? []).map(child => {
+    const configurable = configurableOf(list.find(item => String(item.id) === child.id))
+    if (configurable === undefined || configurable === child.configurable) return child
+    changed = true
+    return { ...child, configurable }
+  })
+  if (!changed) return
+  writeInstalled(packageKey, { ...record, sources: children })
+  recordsListener?.()
 }
 
 export function installedSources(): InstalledSource[] {
@@ -593,12 +617,110 @@ export async function setPreferenceValue(
   const prefs = prefsOf(ref.apkKey)
   const file = written.file
   savePrefs(ref.apkKey, { ...prefs, [file]: { ...(prefs[file] ?? {}), [written.key]: value } })
+  reloadAfterPrefs(ref)
+  log("info", "mihon", `${ref.sourceKey} 的設定 ${written.key} 已更新，這個 apk 的 worker 下次呼叫重建`)
+  return written.exported?.[file] ?? {}
+}
+
+function reloadAfterPrefs(ref: MihonRef): void {
   forgetSource(ref.apkKey)
   for (const child of installedOf(ref.apkKey).sources ?? []) {
     sourceHeaders.delete(sourceKeyOf(packageIdOf(ref.apkKey), child.id))
   }
-  log("info", "mihon", `${ref.sourceKey} 的設定 ${written.key} 已更新，這個 apk 的 worker 下次呼叫重建`)
-  return written.exported?.[file] ?? {}
+}
+
+function adoptPrefs(ref: MihonRef, exported: MihonPrefs): void {
+  const file = prefsFileOf(ref.sourceId)
+  const prefs = prefsOf(ref.apkKey)
+  const next = exported?.[file] ?? {}
+  if (JSON.stringify(next) === JSON.stringify(prefs[file] ?? {})) return
+  savePrefs(ref.apkKey, { ...prefs, [file]: next })
+  reloadAfterPrefs(ref)
+  log("info", "mihon", `${ref.sourceKey} 的設定由對話框更新，這個 apk 的 worker 下次呼叫重建`)
+}
+
+export interface MihonDialogField {
+  id: string
+  hint: string
+  text: string
+  password: boolean
+}
+
+export interface MihonDialogButton {
+  which: number
+  text: string
+}
+
+export interface MihonDialog {
+  id: string
+  title: string
+  message: string
+  fields: MihonDialogField[]
+  buttons: MihonDialogButton[]
+}
+
+export interface MihonDialogStep {
+  dialog: MihonDialog | null
+  toasts: string[]
+}
+
+function dialogOf(raw: any): MihonDialog | null {
+  const dialog = raw?.dialog
+  if (!dialog || typeof dialog !== "object") return null
+  return {
+    id: String(dialog.id ?? ""),
+    title: String(dialog.title ?? ""),
+    message: String(dialog.message ?? ""),
+    fields: Array.isArray(dialog.fields)
+      ? dialog.fields.map((field: any) => ({
+          id: String(field?.id ?? ""),
+          hint: String(field?.hint ?? ""),
+          text: String(field?.text ?? ""),
+          password: field?.password === true,
+        }))
+      : [],
+    buttons: Array.isArray(dialog.buttons)
+      ? dialog.buttons.map((button: any) => ({ which: Number(button?.which), text: String(button?.text ?? "") }))
+      : [],
+  }
+}
+
+function toastsOf(raw: any): string[] {
+  return Array.isArray(raw?.toasts) ? raw.toasts.map((toast: unknown) => String(toast ?? "")).filter(Boolean) : []
+}
+
+async function interact(
+  source: InstalledSource,
+  step: string,
+  op: string,
+  args: Record<string, unknown>
+): Promise<MihonDialogStep> {
+  const ref = refOf(source)
+  const result = await mapAsk(source, step, async () => {
+    await ensureExtension(ref.apkKey)
+    return await runLoaded(ref.apkKey, async () => {
+      const raw = await callMihon(ref.apkKey, op, args)
+      const dialog = raw?.dismissed === true ? null : dialogOf(raw)
+      const exported = dialog ? null : ((await callMihon(ref.apkKey, "exportPrefs", {})) as MihonPrefs)
+      await persistJar(ref.apkKey)
+      return { dialog, toasts: toastsOf(raw), exported }
+    })
+  })
+  if (result.exported) adoptPrefs(ref, result.exported)
+  return { dialog: result.dialog, toasts: result.toasts }
+}
+
+export async function clickPreference(source: InstalledSource, key: string): Promise<MihonDialogStep> {
+  return await interact(source, "clickPreference", "clickPreference", { sourceId: refOf(source).sourceId, key })
+}
+
+export async function dialogAction(
+  source: InstalledSource,
+  dialog: MihonDialog,
+  which: number,
+  fields: Record<string, string>
+): Promise<MihonDialogStep> {
+  return await interact(source, "dialogAction", "dialogAction", { dialogId: dialog.id, which, fields })
 }
 
 
@@ -608,6 +730,12 @@ let stateListener: (() => void) | null = null
 
 export function setStateListener(listener: (() => void) | null): void {
   stateListener = listener
+}
+
+let recordsListener: (() => void) | null = null
+
+export function setRecordsListener(listener: (() => void) | null): void {
+  recordsListener = listener
 }
 
 export function failureOf(key: string): string | undefined {
@@ -670,6 +798,7 @@ export async function install(apk: Uint8Array, info: MihonInstallInfo = {}): Pro
     name: String(child.name ?? ""),
     lang: String(child.lang ?? "all"),
     baseUrl: String(child.baseUrl ?? ""),
+    configurable: configurableOf(child),
   }))
   const record: InstallRecord = {
     origin: info.origin ?? previous.origin ?? null,

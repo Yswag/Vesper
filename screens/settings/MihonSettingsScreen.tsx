@@ -1,4 +1,6 @@
-import { Divider, NavigationLink, Text, VStack, useEffect, useState } from "scripting"
+import { Divider, Navigation, NavigationLink, Text, VStack, useEffect, useState } from "scripting"
+
+import { ThemedNavigationStack } from "../../app/theme"
 
 import { useSubscription } from "../../app/useSubscription"
 import { Card, CardGroup, PageScroll } from "../../design/layout"
@@ -24,18 +26,22 @@ import {
   type MihonPreferenceValues,
 } from "../../sources/mihonPrefs"
 import { findSource, reloadRegistry, type InstalledSource } from "../../sources/registry"
+import { MihonDialogSheet } from "./MihonDialogSheet"
 
 const ICON: Record<string, string> = {
   select: "list.bullet",
   multi: "checklist",
   switch: "switch.2",
   text: "character.cursor.ibeam",
+  action: "person.crop.circle",
   info: "info.circle",
   screen: "slider.horizontal.3",
   category: "folder",
 }
 
 type Apply = (key: string, value: unknown) => void
+
+type Act = (node: MihonPreference) => void
 
 export function MihonSettingsScreen({ sourceKey }: { sourceKey: string }) {
   useSubscription(subscribeLocale)
@@ -89,6 +95,36 @@ export function MihonSettingsScreen({ sourceKey }: { sourceKey: string }) {
       .finally(() => setBusy(false))
   }
 
+  const act: Act = node => {
+    if (!source || busy || !node.key) return
+    const current = source
+    setBusy(true)
+    setStatus(null)
+    void mihon
+      .clickPreference(current, node.key)
+      .then(async step => {
+        let toasts = step.toasts
+        if (step.dialog) {
+          const dialog = step.dialog
+          await Navigation.present({
+            element: (
+              <ThemedNavigationStack>
+                <MihonDialogSheet source={current} initial={dialog} onToasts={next => (toasts = next)} />
+              </ThemedNavigationStack>
+            ),
+            modalPresentationStyle: "pageSheet",
+          })
+        }
+        setBusy(false)
+        await load(current)
+        if (toasts.length > 0) setStatus({ kind: "ready", text: toasts.join("\n") })
+      })
+      .catch((error: unknown) => {
+        setBusy(false)
+        setStatus({ kind: "error", text: error instanceof Error ? error.message : String(error) })
+      })
+  }
+
   const total = nodes ? countOf(nodes) : 0
 
   function content() {
@@ -116,7 +152,7 @@ export function MihonSettingsScreen({ sourceKey }: { sourceKey: string }) {
     }
     return (
       <>
-        <PreferenceCards sourceKey={sourceKey} nodes={nodes} values={values} apply={apply} />
+        <PreferenceCards sourceKey={sourceKey} nodes={nodes} values={values} apply={apply} act={act} />
         <Text font="caption2" foregroundStyle="tertiaryLabel" padding={{ leading: 6, top: 2 }}>
           {t("settings.mihonSettings.footer", { n: total })}
         </Text>
@@ -137,11 +173,13 @@ function PreferenceCards({
   nodes,
   values,
   apply,
+  act,
 }: {
   sourceKey: string
   nodes: MihonPreference[]
   values: MihonPreferenceValues
   apply: Apply
+  act: Act
 }) {
   return (
     <>
@@ -150,7 +188,7 @@ function PreferenceCards({
           {section.nodes.map((node, at) => (
             <VStack key={`${index}:${at}:${node.key ?? node.title ?? ""}`} spacing={0}>
               {at > 0 ? <Divider padding={{ leading: rowSeparatorInset }} /> : null}
-              <PreferenceRow sourceKey={sourceKey} node={node} values={values} apply={apply} />
+              <PreferenceRow sourceKey={sourceKey} node={node} values={values} apply={apply} act={act} />
             </VStack>
           ))}
         </CardGroup>
@@ -164,11 +202,13 @@ function PreferenceRow({
   node,
   values,
   apply,
+  act,
 }: {
   sourceKey: string
   node: MihonPreference
   values: MihonPreferenceValues
   apply: Apply
+  act: Act
 }) {
   const control = controlOf(node)
   const icon = ICON[control] ?? ICON.info
@@ -210,6 +250,17 @@ function PreferenceRow({
             onTap={() => void promptText(node, values, value => node.key && apply(node.key, value))}
           />
         )
+      case "action":
+        return (
+          <IconRow
+            icon={icon}
+            title={node.title ?? ""}
+            detail={subtitle || undefined}
+            detailColor="secondaryLabel"
+            chevron
+            onTap={() => act(node)}
+          />
+        )
       case "multi":
         return (
           <NavigationLink
@@ -240,6 +291,7 @@ function PreferenceRow({
                 nodes={node.children ?? []}
                 values={values}
                 apply={apply}
+                act={act}
               />
             }
           >
@@ -267,16 +319,18 @@ function MihonPreferenceSubScreen({
   nodes,
   values,
   apply,
+  act,
 }: {
   title: string
   sourceKey: string
   nodes: MihonPreference[]
   values: MihonPreferenceValues
   apply: Apply
+  act: Act
 }) {
   return (
     <PageScroll title={title}>
-      <PreferenceCards sourceKey={sourceKey} nodes={nodes} values={values} apply={apply} />
+      <PreferenceCards sourceKey={sourceKey} nodes={nodes} values={values} apply={apply} act={act} />
     </PageScroll>
   )
 }

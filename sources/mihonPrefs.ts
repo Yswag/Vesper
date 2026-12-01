@@ -11,9 +11,10 @@ export interface MihonPreference {
   defaultText: string | null
   defaultValues: string[]
   children: MihonPreference[]
+  clickable?: boolean
 }
 
-export type MihonPreferenceControl = "select" | "multi" | "switch" | "text" | "info" | "screen" | "category"
+export type MihonPreferenceControl = "select" | "multi" | "switch" | "text" | "action" | "info" | "screen" | "category"
 
 export type MihonPreferenceValues = Record<string, unknown>
 
@@ -31,6 +32,7 @@ export function controlOf(node: MihonPreference): MihonPreferenceControl {
   if (kind.endsWith("CheckBoxPreference")) return "switch"
   if (kind.endsWith("PreferenceScreen")) return "screen"
   if (kind.endsWith("PreferenceCategory")) return "category"
+  if (node.clickable === true) return "action"
   return "info"
 }
 
