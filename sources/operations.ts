@@ -35,7 +35,7 @@ export interface ComicDetail {
   stars?: number
   subId?: string
   tags: Array<{ namespace: string; values: string[] }>
-  chapters: Array<{ group: string; id: string; title: string; locked?: boolean; lang?: string }>
+  chapters: Array<{ group: string; id: string; title: string; locked?: boolean; lang?: string; scanlator?: string }>
   updateTime?: string
   uploadTime?: string
   uploader?: string

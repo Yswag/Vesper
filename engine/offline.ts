@@ -265,6 +265,7 @@ export interface ReaderChapter {
   title: string
   group?: string
   locked?: boolean
+  scanlator?: string
 }
 
 export function chaptersForReader(sourceKey: string, comicId: string): ReaderChapter[] {

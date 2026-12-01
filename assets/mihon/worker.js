@@ -291,6 +291,7 @@ self.onmessage = (event) => {
         ok: false,
         error: String((error && error.message) || error),
         kind: (error && error.kind) || "internal",
+        javaStack: (error && error.javaStack) || undefined,
         fatal: (error && error.kind) === "trap",
       })
       reportFootprint()

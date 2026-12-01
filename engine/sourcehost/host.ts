@@ -35,6 +35,25 @@ export class SourceWorkerError extends SourceHostError {
   }
 }
 
+export class SourceCallError extends Error {
+  readonly javaStack?: string
+
+  constructor(message: string, javaStack?: string) {
+    super(message)
+    this.name = "SourceCallError"
+    this.javaStack = javaStack
+  }
+}
+
+function javaStackOf(raw: unknown): string | undefined {
+  if (Array.isArray(raw)) return raw.length > 0 ? raw.map(String).join("\n") : undefined
+  return typeof raw === "string" && raw ? raw : undefined
+}
+
+export function javaStackOfError(error: unknown): string | undefined {
+  return error instanceof SourceCallError ? error.javaStack : undefined
+}
+
 export function isSourceHostError(error: unknown): boolean {
   return error instanceof SourceHostError
 }
@@ -816,7 +835,7 @@ async function createHost(): Promise<WebViewController> {
       taskWaiters.delete(payload.id)
       if (payload.ok === true) waiter.resolve(payload.value)
       else if (payload.fatal === true) waiter.reject(new SourceWorkerError(String(payload.error ?? "source worker failed")))
-      else waiter.reject(new Error(String(payload.error ?? "source error")))
+      else waiter.reject(new SourceCallError(String(payload.error ?? "source error"), javaStackOf(payload.javaStack)))
       return true
     })
     await target.loadURL(`http://127.0.0.1:${listening}/`)

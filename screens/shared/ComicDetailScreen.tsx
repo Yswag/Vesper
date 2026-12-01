@@ -1022,6 +1022,11 @@ export function ComicDetailScreen({
                           >
                             {chapter.title}
                           </Text>
+                          {chapter.scanlator ? (
+                            <Text font="caption" foregroundStyle="tertiaryLabel" lineLimit={1}>
+                              {chapter.scanlator}
+                            </Text>
+                          ) : null}
                           <Spacer />
                           <DownloadStateText state={download} />
                           {isCurrent ? (

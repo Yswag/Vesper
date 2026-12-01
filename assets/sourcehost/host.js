@@ -45,7 +45,9 @@ function ensureWorker(sourceKey) {
       return
     }
     entry.pending.delete(message.id)
-    waiter.reject(new Error(message.error || "source worker error"))
+    const error = new Error(message.error || "source worker error")
+    if (message.javaStack) error.javaStack = message.javaStack
+    waiter.reject(error)
   }
   worker.onerror = (event) => {
     failWorker(entry, "worker error: " + (event.message || "unknown"))
@@ -93,7 +95,8 @@ function send(sourceKey, message, transfer) {
   })
 }
 
-function report(taskId, sourceKey, ok, value, error, fatal) {  try {
+function report(taskId, sourceKey, ok, value, error, fatal, javaStack) {
+  try {
     window.webkit.messageHandlers.sourceResult.postMessage({
       id: taskId,
       sourceKey,
@@ -101,6 +104,7 @@ function report(taskId, sourceKey, ok, value, error, fatal) {  try {
       value,
       error,
       fatal: fatal === true,
+      javaStack,
     })
   } catch (postError) {
     // 宿主沒註冊 handler 時就只留在頁面上
@@ -186,7 +190,16 @@ function start(taskId, sourceKey, kind, payload, workerKind) {
   if (workerKind) kinds.set(sourceKey, workerKind)
   dispatch(sourceKey, kind, payload).then(
     (value) => report(taskId, sourceKey, true, value, undefined, false),
-    (error) => report(taskId, sourceKey, false, undefined, String((error && error.message) || error), Boolean(error && error.fatal))
+    (error) =>
+      report(
+        taskId,
+        sourceKey,
+        false,
+        undefined,
+        String((error && error.message) || error),
+        Boolean(error && error.fatal),
+        (error && error.javaStack) || undefined
+      )
   )
   return true
 }

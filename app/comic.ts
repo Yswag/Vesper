@@ -166,7 +166,15 @@ export interface ComicPage {
   sourceName: string
   comments: boolean
   canPostComment: boolean
-  chapters: Array<{ ref: ChapterRef; title: string; group: string; locked: boolean; lang?: string; download: ChapterDownloadState }>
+  chapters: Array<{
+    ref: ChapterRef
+    title: string
+    group: string
+    locked: boolean
+    lang?: string
+    scanlator?: string
+    download: ChapterDownloadState
+  }>
 }
 
 export interface ChapterSession {
@@ -222,13 +230,14 @@ export type ResumeFailure =
 
 function readerChapterOf(
   id: string,
-  chapter: { title?: string; group?: string; locked?: boolean }
+  chapter: { title?: string; group?: string; locked?: boolean; scanlator?: string }
 ): ReaderChapter {
   return {
     id,
     title: chapter.title || chapter.group || t("detail.singleChapter"),
     group: chapter.group,
     locked: chapter.locked === true ? true : undefined,
+    scanlator: chapter.scanlator || undefined,
   }
 }
 
@@ -605,6 +614,7 @@ export function createComicLibrary(): ComicLibrary {
           group: chapter.group,
           locked: chapter.locked === true,
           lang: chapter.lang,
+          scanlator: chapter.scanlator,
           download: chapterDownloadState(chapterRef),
         }
       }),

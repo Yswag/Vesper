@@ -6,6 +6,7 @@ import {
   isSourceHostError,
   isSourceLoaded,
   isSourceWorkerError,
+  javaStackOfError,
   loadMihonExtension,
   probeMihonWorker,
   resetSourceHost,
@@ -886,6 +887,8 @@ function userMessageOf(failure: unknown): string {
   if (/did not become ready|failed to load|worker failed|failed to start/i.test(message)) {
     return t("sources.mihon.initFailed")
   }
+  const thrown = /^uncaught ([\w.$]+):\s*([\s\S]*)$/.exec(message)
+  if (thrown) return thrown[2].trim() || thrown[1].split(/[.$]/).pop() || message
   return message
 }
 
@@ -968,7 +971,8 @@ async function mapAsk<T>(source: InstalledSource, step: string, task: () => Prom
     return await withChallenge(source, task)
   } catch (failure) {
     if (failure instanceof MihonVerificationError) throw failure
-    log("error", "mihon", `${source.stored.key} 的 ${step} 失敗`, failure)
+    const javaStack = javaStackOfError(failure)
+    log("error", "mihon", `${source.stored.key} 的 ${step} 失敗`, javaStack ? `${messageOf(failure)}\n${javaStack}` : failure)
     if (isSourceHostError(failure)) markFailure(source.stored.key, userMessageOf(failure))
     throw new Error(t("sources.mihon.failed", { message: userMessageOf(failure) }))
   }
@@ -1106,10 +1110,11 @@ export async function detail(source: InstalledSource, comicId: string, backgroun
       tags: tagsOf(manga.genre ?? ""),
       chapters: list
         .map(chapter => ({
-          group: chapter.scanlator ?? "",
+          group: "",
           id: chapter.url,
           title: textOf(chapter.name) || chapter.url,
           locked: false,
+          scanlator: textOf(chapter.scanlator ?? "") || undefined,
         }))
         .filter(chapter => chapter.id)
         .reverse(),
