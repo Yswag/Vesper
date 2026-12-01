@@ -810,6 +810,7 @@ async function createHost(): Promise<WebViewController> {
         noteFootprint(String(payload.sourceKey ?? ""), Number(payload.bytes) || 0)
         return true
       }
+      if (payload?.fatal === true) forgetLostWorker(String(payload.sourceKey ?? ""))
       const waiter = taskWaiters.get(payload?.id)
       if (!waiter) return true
       taskWaiters.delete(payload.id)
@@ -1006,6 +1007,15 @@ async function dropWorker(sourceKey: string): Promise<void> {
   } catch (failure) {
     log("warning", "sourcehost", `收掉 ${sourceKey} 的 worker 失敗`, failure)
   }
+}
+
+function forgetLostWorker(sourceKey: string): void {
+  if (!sourceKey) return
+  slots.delete(sourceKey)
+  loadedKeys.delete(sourceKey)
+  pendingJobs.delete(sourceKey)
+  footprints.delete(sourceKey)
+  for (const resolve of slotWaiters.splice(0)) resolve()
 }
 
 export function forgetSource(sourceKey: string): void {

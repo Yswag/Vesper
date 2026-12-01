@@ -14,7 +14,7 @@ function workerScript(sourceKey) {
 function ensureWorker(sourceKey) {
   const script = workerScript(sourceKey)
   const existing = workers.get(sourceKey)
-  if (existing && !existing.dead && existing.script === script) return existing
+  if (existing && existing.script === script) return existing
   if (existing) dropEntry(existing)
 
   const worker = new Worker(script, { type: "module" })
@@ -48,10 +48,7 @@ function ensureWorker(sourceKey) {
     waiter.reject(new Error(message.error || "source worker error"))
   }
   worker.onerror = (event) => {
-    entry.dead = true
-    const error = new Error("worker error: " + (event.message || "unknown"))
-    for (const waiter of entry.pending.values()) waiter.reject(error)
-    entry.pending.clear()
+    failWorker(entry, "worker error: " + (event.message || "unknown"))
   }
   workers.set(sourceKey, entry)
   return entry
@@ -69,10 +66,12 @@ function dropEntry(entry) {
   }
 }
 
-/** 這個 worker 自己說它壞到救不回來：整支收掉，手邊的呼叫全部當致命錯誤（= 只丟這個源）。 */
+/** 這個 worker 壞到救不回來：整支收掉，手邊的呼叫全部當致命錯誤（= 只丟這個源）。 */
 function failWorker(entry, message) {
+  if (entry.dead) return
   entry.dead = true
   entry.pendingJobs = 0
+  if (workers.get(entry.key) === entry) workers.delete(entry.key)
   const error = new Error(message)
   error.fatal = true
   for (const waiter of [...entry.pending.values()]) waiter.reject(error)
@@ -185,19 +184,9 @@ async function dispatch(sourceKey, kind, payload) {
 
 function start(taskId, sourceKey, kind, payload, workerKind) {
   if (workerKind) kinds.set(sourceKey, workerKind)
-  // 這個源的 worker 已經掛了：直接告訴宿主（fatal），讓它只重建這一個源。
-  const existing = workers.get(sourceKey)
-  if (existing && existing.dead) {
-    report(taskId, sourceKey, false, undefined, "worker is dead", true)
-    return true
-  }
   dispatch(sourceKey, kind, payload).then(
     (value) => report(taskId, sourceKey, true, value, undefined, false),
-    (error) => {
-      const entry = workers.get(sourceKey)
-      const fatal = Boolean((error && error.fatal) || (entry && entry.dead))
-      report(taskId, sourceKey, false, undefined, String((error && error.message) || error), fatal)
-    }
+    (error) => report(taskId, sourceKey, false, undefined, String((error && error.message) || error), Boolean(error && error.fatal))
   )
   return true
 }

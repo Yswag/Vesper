@@ -199,6 +199,17 @@ async function ensureLoaded(apkKey: string): Promise<void> {
   await seedJar(apkKey)
 }
 
+function runLoaded<T>(apkKey: string, task: () => Promise<T>, priority: SourcePriority = "user"): Promise<T> {
+  return runSourceExclusive(
+    apkKey,
+    async () => {
+      await ensureLoaded(apkKey)
+      return await task()
+    },
+    priority
+  )
+}
+
 export async function open(
   apkKey: string,
   apk: Uint8Array,
@@ -227,10 +238,9 @@ async function call<T>(
   priority: SourcePriority = "user"
 ): Promise<T> {
   return await attemptWithHealing(apkKey, op, () =>
-    runSourceExclusive(
+    runLoaded(
       apkKey,
       async () => {
-        await ensureLoaded(apkKey)
         const result = (await callMihon(apkKey, op, args, opTimeout(op))) as T
         await persistJar(apkKey)
         return result
@@ -317,8 +327,7 @@ export async function pages(apkKey: string, sourceId: string, chapter: MihonChap
 
 export async function fetchImage(apkKey: string, sourceId: string, page: MihonPage): Promise<Uint8Array> {
   const bytes = await attemptWithHealing(apkKey, "fetchImage", () =>
-    runSourceExclusive(apkKey, async () => {
-      await ensureLoaded(apkKey)
+    runLoaded(apkKey, async () => {
       const image = await fetchMihonImage(apkKey, { sourceId, page })
       await persistJar(apkKey)
       return image
@@ -343,8 +352,7 @@ function syncHostClearance(apkKey: string, url: string, cookies: readonly JarCoo
 async function withJar<T>(apkKey: string, task: (jar: MihonJar) => Promise<T>): Promise<T> {
   await ensureExtension(apkKey)
   return await attemptWithHealing(apkKey, "cookies", () =>
-    runSourceExclusive(apkKey, async () => {
-      await ensureLoaded(apkKey)
+    runLoaded(apkKey, async () => {
       const raw = await callMihon(apkKey, "cookies", {})
       return await task(normalizeJar(raw?.cookies))
     })
@@ -379,8 +387,7 @@ export function isLoaded(apkKey: string): boolean {
 }
 
 export async function simulateWorkerCrash(apkKey: string): Promise<void> {
-  await runSourceExclusive(apkKey, async () => {
-    await ensureLoaded(apkKey)
+  await runLoaded(apkKey, async () => {
     await probeMihonWorker(apkKey, { case: "trap" })
   })
 }
@@ -389,10 +396,7 @@ export async function evalJsInWorker(
   apkKey: string,
   src: string
 ): Promise<{ ok: boolean; value?: unknown; error?: string }> {
-  return await runSourceExclusive(apkKey, async () => {
-    await ensureLoaded(apkKey)
-    return await probeMihonWorker(apkKey, { case: "eval", src })
-  })
+  return await runLoaded(apkKey, async () => await probeMihonWorker(apkKey, { case: "eval", src }))
 }
 
 export function forget(apkKey: string): void {
@@ -553,7 +557,7 @@ export async function preferencesOf(source: InstalledSource): Promise<MihonPrefe
   const ref = refOf(source)
   return await mapAsk(source, "preferences", async () => {
     await ensureExtension(ref.apkKey)
-    return await runSourceExclusive(ref.apkKey, async () => {
+    return await runLoaded(ref.apkKey, async () => {
       const nodes = (await callMihon(ref.apkKey, "preferences", { sourceId: ref.sourceId })) as MihonPreference[]
       const exported = (await callMihon(ref.apkKey, "exportPrefs", {})) as MihonPrefs
       return {
@@ -572,7 +576,7 @@ export async function setPreferenceValue(
   const ref = refOf(source)
   const written = await mapAsk(source, "setPreference", async () => {
     await ensureExtension(ref.apkKey)
-    return await runSourceExclusive(ref.apkKey, async () => {
+    return await runLoaded(ref.apkKey, async () => {
       const result = (await callMihon(ref.apkKey, "setPreference", { sourceId: ref.sourceId, key, value })) as {
         file?: string
         key?: string
@@ -1092,10 +1096,7 @@ export function filterDefs(source: InstalledSource): Promise<unknown> {
   const ref = refOf(source)
   const pending = attemptWithHealing(ref.apkKey, "filters", async () => {
     await ensureExtension(ref.apkKey)
-    return await runSourceExclusive(
-      ref.apkKey,
-      async () => await callMihon(ref.apkKey, "filters", { sourceId: ref.sourceId })
-    )
+    return await runLoaded(ref.apkKey, async () => await callMihon(ref.apkKey, "filters", { sourceId: ref.sourceId }))
   })
   sourceFilters.set(key, pending)
   pending.catch(() => {
