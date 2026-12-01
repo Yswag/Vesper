@@ -4,6 +4,7 @@ import {
   HStack,
   Image,
   Navigation,
+  NavigationLink,
   ProgressView,
   Spacer,
   Text,
@@ -13,6 +14,7 @@ import {
   ZStack,
   useEffect,
   useState,
+  type VirtualNode,
 } from "scripting"
 
 import { compareContentLanguage, contentLanguageName, getContentLanguages, isContentLanguage, subscribeContentLanguages } from "../../app/contentLanguages"
@@ -20,7 +22,7 @@ import { availableSourceUpdates, checkSourceUpdates, subscribeSourceUpdates, upd
 import { useTint } from "../../app/theme"
 import { useSubscription } from "../../app/useSubscription"
 import { Card, CardGroup, PageScroll } from "../../design/layout"
-import { InfoRow, rowSeparatorInset, toggleTint } from "../../design/rows"
+import { IconRow, InfoRow, rowSeparatorInset, toggleTint } from "../../design/rows"
 import { EmptyState, NoticeBanner } from "../../design/status"
 import { SkeletonCardGroups } from "../../design/skeleton"
 import { palette, rowPadding } from "../../design/tokens"
@@ -28,6 +30,7 @@ import { subscribe as subscribeLocale, t } from "../../i18n"
 import { packageIdOf } from "../../sources/mihon"
 import {
   allSources,
+  hasMihonSettings,
   reloadRegistry,
   setSourceEnabled,
   subscribeSources,
@@ -35,6 +38,7 @@ import {
 } from "../../sources/registry"
 import { getRepository, repositoryNameFor } from "../../sources/repository"
 import { sourceGroups, type SourceGroup } from "../../sources/groups"
+import { MihonSettingsScreen } from "./MihonSettingsScreen"
 
 function groupOf(packageKey: string): SourceGroup | undefined {
   return sourceGroups(allSources()).find(group => group.id === packageKey)
@@ -281,6 +285,14 @@ export function ExtensionDetailView({
                   onChanged={enabled => onToggle(group.sources[0].stored.key, enabled)}
                 />
               </HStack>
+              {hasMihonSettings(group.sources[0]) ? (
+                <>
+                  <Divider padding={{ leading: rowSeparatorInset }} />
+                  <NavigationLink destination={<MihonSettingsScreen sourceKey={group.sources[0].stored.key} />}>
+                    <IconRow icon="slider.horizontal.3" title={t("settings.sourceDetail.settingsRow")} chevron />
+                  </NavigationLink>
+                </>
+              ) : null}
             </>
           ) : null}
         </CardGroup>
@@ -314,6 +326,7 @@ export function ExtensionDetailView({
                       extensionName={group.name}
                       enabled={!child.manualDisabled}
                       onChanged={enabled => onToggle(child.stored.key, enabled)}
+                      settings={hasMihonSettings(child) ? <MihonSettingsScreen sourceKey={child.stored.key} /> : undefined}
                     />
                   </VStack>
                 ))
@@ -336,14 +349,14 @@ function ChildRow({
   extensionName,
   enabled,
   onChanged,
-  onOpenSettings,
+  settings,
 }: {
   language: string
   name: string
   extensionName: string
   enabled: boolean
   onChanged: (enabled: boolean) => void
-  onOpenSettings?: () => void
+  settings?: VirtualNode
 }) {
   const tint = useTint()
   const rawName = language && name.endsWith(` (${language})`) ? name.slice(0, -(language.length + 3)) : name
@@ -353,25 +366,31 @@ function ChildRow({
   ]
     .filter(Boolean)
     .join(" · ")
+  const label = (
+    <VStack spacing={2} alignment="leading" frame={{ maxWidth: "infinity", alignment: "leading" }}>
+      <Text font="body" fontWeight="medium" foregroundStyle="label" lineLimit={1}>
+        {contentLanguageName(language)}
+      </Text>
+      {detail ? (
+        <Text font="caption2" foregroundStyle="secondaryLabel" lineLimit={1}>
+          {detail}
+        </Text>
+      ) : null}
+    </VStack>
+  )
   return (
     <HStack spacing={14} padding={rowPadding} alignment="center" frame={{ maxWidth: "infinity" }}>
-      <VStack
-        spacing={2}
-        alignment="leading"
-        frame={{ maxWidth: "infinity", alignment: "leading" }}
-        contentShape={onOpenSettings ? "rect" : undefined}
-        onTapGesture={onOpenSettings}
-      >
-        <Text font="body" fontWeight="medium" foregroundStyle="label" lineLimit={1}>
-          {contentLanguageName(language)}
-        </Text>
-        {detail ? (
-          <Text font="caption2" foregroundStyle="secondaryLabel" lineLimit={1}>
-            {detail}
-          </Text>
-        ) : null}
-      </VStack>
-      <Toggle title="" value={enabled} tint={toggleTint(tint)} onChanged={onChanged} />
+      {settings ? (
+        <NavigationLink destination={settings} buttonStyle="plain" frame={{ maxWidth: "infinity" }}>
+          <HStack spacing={8} alignment="center" frame={{ maxWidth: "infinity" }} contentShape="rect">
+            {label}
+            <Image systemName="slider.horizontal.3" font="footnote" foregroundStyle="tertiaryLabel" />
+          </HStack>
+        </NavigationLink>
+      ) : (
+        label
+      )}
+      <Toggle title="" value={enabled} tint={toggleTint(tint)} labelsHidden onChanged={onChanged} />
     </HStack>
   )
 }

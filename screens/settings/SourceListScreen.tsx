@@ -18,9 +18,8 @@ import { subscribe as subscribeLocale, t } from "../../i18n"
 import { allSources, reloadRegistry, reorderSourceGroups, subscribeSources, uninstallSource } from "../../sources/registry"
 import { groupIdOf, groupSources, type SourceGroup } from "../../sources/groups"
 import { listRepositories, subscribeRepositories } from "../../sources/repository"
-import { ExtensionDetailScreen } from "./ExtensionDetailScreen"
 import { RepositoryListScreen } from "./RepositoryListScreen"
-import { SourceDetailScreen } from "./SourceDetailScreen"
+import { sourceDetailScreen } from "./sourceDetailRoute"
 
 export type SourceRow = { id: string; group: SourceGroup }
 
@@ -266,13 +265,7 @@ export function SourceListView({
               builder={row => (
                 <NavigationLink
                   key={row.id}
-                  destination={
-                    row.group.kind === "mihon" ? (
-                      <ExtensionDetailScreen packageKey={row.id} />
-                    ) : (
-                      <SourceDetailScreen sourceKey={row.group.sources[0].stored.key} />
-                    )
-                  }
+                  destination={sourceDetailScreen(row.group.sources[0].stored.key)}
                   listRowBackground={cardRowBackground}
                   confirmationDialog={{
                     title:

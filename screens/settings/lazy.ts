@@ -9,6 +9,12 @@ export const RepositoryListScreen = lazyScreen("RepositoryListScreen", () =>
 export const SourceDetailScreen = lazyScreen("SourceDetailScreen", () =>
   import("./SourceDetailScreen").then(module => module.SourceDetailScreen)
 )
+export const ExtensionDetailScreen = lazyScreen("ExtensionDetailScreen", () =>
+  import("./ExtensionDetailScreen").then(module => module.ExtensionDetailScreen)
+)
+export const MihonSettingsScreen = lazyScreen("MihonSettingsScreen", () =>
+  import("./MihonSettingsScreen").then(module => module.MihonSettingsScreen)
+)
 export const SourceSettingsScreen = lazyScreen("SourceSettingsScreen", () =>
   import("./SourceSettingsScreen").then(module => module.SourceSettingsScreen)
 )

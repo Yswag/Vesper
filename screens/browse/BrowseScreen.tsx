@@ -12,13 +12,21 @@ import { SourceAvatar } from "../../components/SourceAvatar"
 import { lazyScreen } from "../../app/lazyScreen"
 import {
   AidokuSettingsScreen,
+  MihonSettingsScreen,
   RepositoryListScreen,
   SourceAccountScreen,
-  SourceDetailScreen,
   SourceListScreen,
   SourceSettingsScreen,
 } from "../settings/lazy"
-import { accountSpec, findSource, hasAidokuSettings, setSourceEnabled, type SourceKind } from "../../sources/registry"
+import { sourceDetailScreen } from "../settings/sourceDetailRoute"
+import {
+  accountSpec,
+  findSource,
+  hasAidokuSettings,
+  hasMihonSettings,
+  setSourceEnabled,
+  type SourceKind,
+} from "../../sources/registry"
 import { PageBackground } from "../../app/theme"
 import { Chip } from "../../design/chip"
 import { scrollTopBar } from "../../design/glass"
@@ -33,14 +41,15 @@ const SourceScreen = lazyScreen("SourceScreen", () =>
   import("./SourceScreen").then(module => module.SourceScreen)
 )
 
-type SourcePage = "settings" | "aidokuSettings" | "account" | "detail"
+type SourcePage = "settings" | "aidokuSettings" | "mihonSettings" | "account" | "detail"
 
 function sourcePageView(key: string, page: SourcePage): VirtualNode {
   switch (page) {
     case "settings": return <SourceSettingsScreen sourceKey={key} />
     case "aidokuSettings": return <AidokuSettingsScreen sourceKey={key} />
+    case "mihonSettings": return <MihonSettingsScreen sourceKey={key} />
     case "account": return <SourceAccountScreen sourceKey={key} />
-    case "detail": return <SourceDetailScreen sourceKey={key} />
+    case "detail": return sourceDetailScreen(key)
   }
 }
 
@@ -162,6 +171,8 @@ function SourceMenuItems({ sourceKey, onOpen }: { sourceKey: string; onOpen: (pa
         <Button title={t("settings.sourceDetail.settingsRow")} systemImage="slider.horizontal.3" action={() => onOpen("settings")} />
       ) : hasAidokuSettings(installed) ? (
         <Button title={t("settings.sourceDetail.settingsRow")} systemImage="slider.horizontal.3" action={() => onOpen("aidokuSettings")} />
+      ) : hasMihonSettings(installed) ? (
+        <Button title={t("settings.sourceDetail.settingsRow")} systemImage="slider.horizontal.3" action={() => onOpen("mihonSettings")} />
       ) : null}
       {accountSpec(installed) ? (
         <Button title={t("settings.sourceDetail.accountRow")} systemImage="person.crop.circle" action={() => onOpen("account")} />
