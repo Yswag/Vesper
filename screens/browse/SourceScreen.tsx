@@ -9,6 +9,7 @@ import {
   Toolbar,
   ToolbarItem,
   VStack,
+  ZStack,
   useEffect,
   useObservable,
   useState,
@@ -158,15 +159,16 @@ export function SourceScreen({ sourceKey }: { sourceKey: string }) {
         </Toolbar>
       }
     >
-      {searchMode ? (
-        <SourceSearchResults sourceKey={sourceKey} term={submitted ?? ""} />
-      ) : showRanking ? (
-        <RankingScreen sourceKey={sourceKey} />
-      ) : showCategory ? (
-        <CategoryScreen sourceKey={sourceKey} />
-      ) : (
-        <ExploreScreen sourceKey={sourceKey} />
-      )}
+      <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+        <VStack hidden={searchMode || showRanking || showCategory}>
+          <ExploreScreen sourceKey={sourceKey} />
+        </VStack>
+        {searchMode ? (
+          <SourceSearchResults sourceKey={sourceKey} term={submitted ?? ""} />
+        ) : null}
+        {showRanking ? <RankingScreen sourceKey={sourceKey} /> : null}
+        {showCategory ? <CategoryScreen sourceKey={sourceKey} /> : null}
+      </ZStack>
     </VStack>
   )
 }
