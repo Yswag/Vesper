@@ -368,25 +368,34 @@ function staticResponse(bytes: Uint8Array, contentType: string, extraHeaders: Re
   })
 }
 
+const GZIP_ASSETS: { route: string; file: string; contentType: string }[] = [
+  { route: "/ort.min.js", file: "ort.min.js.gz", contentType: "text/javascript" },
+  { route: "/ort-wasm-simd-threaded.wasm", file: "ort-wasm-simd-threaded.wasm.gz", contentType: "application/wasm" },
+  { route: "/ort-wasm-simd.wasm", file: "ort-wasm-simd.wasm.gz", contentType: "application/wasm" },
+]
+
+export function registerACNetAssets(server: HttpServer): void {
+  const dir = join(Script.directory, "assets/acnet")
+  const acnetBytes = readBytes(join(dir, "anime4k_acnet.onnx"))
+  const gzipped = GZIP_ASSETS.map(asset => ({ ...asset, bytes: readBytes(join(dir, asset.file)) }))
+
+  if (!acnetBytes || gzipped.some(asset => !asset.bytes)) {
+    throw new Error("ACNet 資源檔案丟失 (請確認 assets/acnet 目錄完整)")
+  }
+
+  server.registerHandler("/anime4k_acnet.onnx", () => HttpResponse.ok(HttpResponseBody.data(Data.fromArrayBuffer(acnetBytes.buffer as ArrayBuffer)!)))
+  for (const asset of gzipped) {
+    const bytes = asset.bytes!
+    server.registerHandler(asset.route, () => staticResponse(bytes, asset.contentType, { "Content-Encoding": "gzip" }))
+  }
+}
+
 async function ensureServer(): Promise<number> {
   if (serverInstance && currentPort) return currentPort
   requirePro("upscale")
 
   const server = new HttpServer()
-
-  const acnetPath = join(Script.directory, "assets/acnet/anime4k_acnet.onnx")
-  const ortJsPath = join(Script.directory, "assets/acnet/ort.min.js")
-  const wasmThreadedPath = join(Script.directory, "assets/acnet/ort-wasm-simd-threaded.wasm")
-  const wasmFallbackPath = join(Script.directory, "assets/acnet/ort-wasm-simd.wasm")
-
-  const acnetBytes = readBytes(acnetPath)
-  const ortJsBytes = readBytes(ortJsPath)
-  const wasmThreadedBytes = readBytes(wasmThreadedPath)
-  const wasmFallbackBytes = readBytes(wasmFallbackPath)
-
-  if (!acnetBytes || !ortJsBytes || !wasmThreadedBytes || !wasmFallbackBytes) {
-    throw new Error("ACNet 資源檔案丟失 (請確認 assets/acnet 目錄完整)")
-  }
+  registerACNetAssets(server)
 
   server.registerHandler("/", () =>
     staticResponse(new TextEncoder().encode(buildACNetHTML(currentPort)), "text/html; charset=utf-8", {
@@ -398,10 +407,6 @@ async function ensureServer(): Promise<number> {
     if (!activeSourceData) return HttpResponse.notFound()
     return HttpResponse.ok(HttpResponseBody.data(activeSourceData))
   })
-  server.registerHandler("/anime4k_acnet.onnx", () => HttpResponse.ok(HttpResponseBody.data(Data.fromArrayBuffer(acnetBytes.buffer as ArrayBuffer)!)))
-  server.registerHandler("/ort.min.js", () => staticResponse(ortJsBytes, "text/javascript"))
-  server.registerHandler("/ort-wasm-simd-threaded.wasm", () => staticResponse(wasmThreadedBytes, "application/wasm"))
-  server.registerHandler("/ort-wasm-simd.wasm", () => staticResponse(wasmFallbackBytes, "application/wasm"))
   server.registerHandler("/upload", req => {
     if (req.body) uploadedBuffer = req.body.toArrayBuffer()
     return HttpResponse.ok(HttpResponseBody.text("ok"))
