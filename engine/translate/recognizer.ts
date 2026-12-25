@@ -5,14 +5,16 @@ import { log } from "../log"
 import { ortRuntimeFiles } from "../ortRuntime"
 import { ProRequiredError, requirePro } from "../pro"
 import type { SourceLanguage } from "./language"
-import type { RecognizedPage } from "./layout"
+import type { RecognizedPage, VerticalRange } from "./layout"
 import { ModelsMissingError, type ModelRole, type ModelStore } from "./models"
-import type { PageSegment } from "./segments"
+
+export interface ImagePiece extends VerticalRange {
+  image: Data
+}
 
 export interface RecognizeRequest {
-  image: Data
+  pieces: ImagePiece[]
   language: SourceLanguage
-  segment: PageSegment
   isCancelled?: () => boolean
 }
 
@@ -39,7 +41,7 @@ interface Session {
   view: WebViewController
 }
 
-const PAGE_ROUTE = "/page"
+const PIECE_ROUTES: string[] = ["/piece/0", "/piece/1"]
 const CANCEL_POLL_MS = 100
 const DICTIONARIES: Record<SourceLanguage, string> = { ja: "dict.txt", en: "dict.txt", ko: "dict-ko.txt" }
 
@@ -80,7 +82,7 @@ export function createPageRecognizer({
   requireAccess = () => requirePro("translate"),
 }: PageRecognizerOptions): PageRecognizer {
   let session: Session | null = null
-  let activeImage: Data | null = null
+  let activeImages: Data[] = []
   let requestId: number = 0
   let queue: Promise<unknown> = Promise.resolve()
 
@@ -105,8 +107,10 @@ export function createPageRecognizer({
     for (const asset of assets) {
       server.registerHandler(asset.route, () => respond(FileManager.readAsDataSync(asset.path), asset.type, asset.gzip))
     }
-    server.registerHandler(PAGE_ROUTE, () =>
-      activeImage ? respond(activeImage, "application/octet-stream") : HttpResponse.notFound()
+    PIECE_ROUTES.forEach((route, at) =>
+      server.registerHandler(route, () =>
+        activeImages[at] ? respond(activeImages[at], "application/octet-stream") : HttpResponse.notFound()
+      )
     )
     const failure: string | null | undefined = server.start({ port: 0 })
     if (failure) throw new Error(`HttpServer start failed: ${failure}`)
@@ -119,13 +123,14 @@ export function createPageRecognizer({
   }
 
   async function run(
-    { image, language, segment }: RecognizeRequest,
+    { pieces, language }: RecognizeRequest,
     isCancelled: () => boolean
   ): Promise<RecognizedPage | null> {
     if (session?.dictionary !== DICTIONARIES[language]) close()
     const { view } = session ?? (await open(language))
     if (isCancelled()) return null
-    activeImage = image
+    activeImages = pieces.map(piece => piece.image)
+    requestId++
     let cancelSent: boolean = false
     const poll: number = setInterval(() => {
       if (cancelSent || !isCancelled()) return
@@ -133,13 +138,14 @@ export function createPageRecognizer({
       void view.evaluateJavaScript("window.cancelRun = true; return true").catch(() => undefined)
     }, CANCEL_POLL_MS)
     try {
-      const url: string = `${PAGE_ROUTE}?${++requestId}`
-      const args: string = [JSON.stringify(url), language === "ja", segment.top, segment.bottom].join(", ")
-      const raw: string = await view.evaluateJavaScript(`return window.recognizePage(${args})`)
+      const sources = pieces.map(({ top, bottom }, at) => ({ url: `${PIECE_ROUTES[at]}?${requestId}`, top, bottom }))
+      const raw: string = await view.evaluateJavaScript(
+        `return window.recognizePage(${JSON.stringify(sources)}, ${language === "ja"})`
+      )
       return JSON.parse(raw) as RecognizedPage | null
     } finally {
       clearInterval(poll)
-      activeImage = null
+      activeImages = []
     }
   }
 

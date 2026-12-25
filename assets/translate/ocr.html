@@ -289,16 +289,34 @@ function holdsCenter(outer, inner) {
   return x >= outer.x && x <= outer.x + outer.width && y >= outer.y && y <= outer.y + outer.height;
 }
 
-window.recognizePage = async (url, vertical, top, bottom) => {
-  window.cancelRun = false;
-  readsVertical = vertical;
+async function loadPiece({ url, top, bottom }) {
   const image = new Image();
   image.src = url;
   await image.decode();
   const start = Math.round(top * image.naturalHeight), end = Math.round(bottom * image.naturalHeight);
-  const page = createCanvas(image.naturalWidth, end - start);
-  page.getContext("2d").drawImage(image, 0, -start);
-  image.src = "";
+  return { image, start, rows: end - start };
+}
+
+async function composePage(pieces) {
+  const parts = [];
+  for (const piece of pieces) parts.push(await loadPiece(piece));
+  const width = parts[0].image.naturalWidth;
+  const heights = parts.map(({ image, rows }) => Math.round((rows * width) / image.naturalWidth));
+  const page = createCanvas(width, heights.reduce((sum, height) => sum + height, 0));
+  const context = page.getContext("2d");
+  let y = 0;
+  parts.forEach(({ image, start, rows }, at) => {
+    context.drawImage(image, 0, start, image.naturalWidth, rows, 0, y, width, heights[at]);
+    y += heights[at];
+    image.src = "";
+  });
+  return page;
+}
+
+window.recognizePage = async (pieces, vertical) => {
+  window.cancelRun = false;
+  readsVertical = vertical;
+  const page = await composePage(pieces);
   try {
     const lines = [];
     const regions = await findRegions(page);

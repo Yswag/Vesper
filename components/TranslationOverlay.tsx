@@ -59,15 +59,15 @@ function measureWith(ctx: CanvasRenderingContext, fontName: string): MeasureText
   }
 }
 
-function tracePanel(ctx: CanvasRenderingContext, { box, radius }: BlockPlacement): void {
-  const right: number = box.x + box.width
-  const bottom: number = box.y + box.height
+function tracePanel(ctx: CanvasRenderingContext, { panel, radius }: BlockPlacement): void {
+  const right: number = panel.x + panel.width
+  const bottom: number = panel.y + panel.height
   ctx.beginPath()
-  ctx.moveTo(box.x + radius, box.y)
-  ctx.arcTo(right, box.y, right, bottom, radius)
-  ctx.arcTo(right, bottom, box.x, bottom, radius)
-  ctx.arcTo(box.x, bottom, box.x, box.y, radius)
-  ctx.arcTo(box.x, box.y, right, box.y, radius)
+  ctx.moveTo(panel.x + radius, panel.y)
+  ctx.arcTo(right, panel.y, right, bottom, radius)
+  ctx.arcTo(right, bottom, panel.x, bottom, radius)
+  ctx.arcTo(panel.x, bottom, panel.x, panel.y, radius)
+  ctx.arcTo(panel.x, panel.y, right, panel.y, radius)
   ctx.closePath()
 }
 

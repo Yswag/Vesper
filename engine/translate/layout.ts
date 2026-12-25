@@ -1,5 +1,4 @@
 import type { SourceLanguage } from "./language"
-import type { PageSegment } from "./segments"
 
 export interface Box {
   x: number
@@ -29,11 +28,18 @@ export interface RecognizedPage {
   lines: RecognizedLine[]
 }
 
+export interface VerticalRange {
+  top: number
+  bottom: number
+}
+
 export interface SpeechBlock {
   id: string
   text: string
   vertical: boolean
   box: Box
+  source: Box
+  reach: VerticalRange
   background: string
 }
 
@@ -134,6 +140,16 @@ function withoutRuby(lines: RecognizedLine[]): RecognizedLine[] {
   return lines.filter(line => !KANA_ONLY.test(line.text) || !lines.some(other => annotates(line.box, other.box)))
 }
 
+function onPage(box: Box, page: RecognizedPage): Box {
+  const inside: Box = intersect(box, { x: 0, y: 0, width: page.width, height: page.height })
+  return {
+    x: inside.x / page.width,
+    y: inside.y / page.height,
+    width: inside.width / page.width,
+    height: inside.height / page.height,
+  }
+}
+
 function clusterBy(lines: RecognizedLine[], start: (box: Box) => number, size: (box: Box) => number): RecognizedLine[][] {
   const groups: RecognizedLine[][] = []
   for (const line of lines) {
@@ -170,20 +186,6 @@ function bubbleBackground(lines: RecognizedLine[]): string {
   return isPaper ? PAPER : color
 }
 
-export function blocksOnPage(blocks: SpeechBlock[], segment: PageSegment): SpeechBlock[] {
-  const { id, top, bottom, ownedFrom, ownedTo } = segment
-  return blocks
-    .map(block => ({
-      ...block,
-      id: `${id}:${block.id}`,
-      box: { ...block.box, y: top + block.box.y * (bottom - top), height: block.box.height * (bottom - top) },
-    }))
-    .filter(({ box }) => {
-      const center: number = box.y + box.height / 2
-      return center >= ownedFrom && (center < ownedTo || ownedTo === 1)
-    })
-}
-
 export function speechBlocks(page: RecognizedPage, language: SourceLanguage): SpeechBlock[] {
   const containers: RecognizedRegion[] = containersOf(page.regions)
   const groups: Map<number, RecognizedLine[]> = new Map()
@@ -208,18 +210,15 @@ export function speechBlocks(page: RecognizedPage, language: SourceLanguage): Sp
     const vertical: boolean = language === "ja" && isVertical(lines)
     const inset: number = vertical ? VERTICAL_BUBBLE_INSET : HORIZONTAL_BUBBLE_INSET
     const cover: Box = free ? bounds : union(bounds, scaleFromCenter(container.box, inset))
-    const box: Box = intersect(cover, { x: 0, y: 0, width: page.width, height: page.height })
+    const whole: Box = union(container.box, lines.map(line => line.box).reduce(union))
     blocks.push({
       id: String(owner),
       text,
       vertical,
       background: free ? largest(lines).background : bubbleBackground(lines),
-      box: {
-        x: box.x / page.width,
-        y: box.y / page.height,
-        width: box.width / page.width,
-        height: box.height / page.height,
-      },
+      box: onPage(cover, page),
+      source: onPage(bounds, page),
+      reach: { top: whole.y / page.height, bottom: bottom(whole) / page.height },
     })
   }
   return blocks.sort((a, b) => a.box.y - b.box.y || b.box.x - a.box.x)

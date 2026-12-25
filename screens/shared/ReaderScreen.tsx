@@ -26,7 +26,7 @@ import {
 } from "scripting"
 
 import type { ChapterRef as LibraryChapterRef, ChapterSession, ReaderChapter } from "../../app/comic"
-import { createPageTranslations, type PageTranslations } from "../../app/pageTranslation"
+import { createPageTranslations, type PageTranslations, type ReadingFlow } from "../../app/pageTranslation"
 import { comicLibrary } from "../../app/services"
 import { useSubscription } from "../../app/useSubscription"
 import { describeError } from "../../engine/errors"
@@ -168,7 +168,7 @@ export function ReaderStatusOverlay({
 function ReaderPageTracker({
   leadingPage,
   translations,
-  continuous,
+  flow,
   session,
   pageCount,
   ready,
@@ -181,7 +181,7 @@ function ReaderPageTracker({
 }: {
   leadingPage: PageSignal
   translations: PageTranslations
-  continuous: boolean
+  flow: ReadingFlow
   session: ChapterSession | undefined
   pageCount: number
   ready: boolean
@@ -209,8 +209,8 @@ function ReaderPageTracker({
   }, [session, page, pageCount])
 
   useEffect(() => {
-    translations.focus(session, page, continuous)
-  }, [translations, session, page, continuous])
+    translations.focus(session, page, flow)
+  }, [translations, session, page, flow])
 
   const prefetchedEpId = useRef<string | null>(null)
   useEffect(() => {
@@ -1456,7 +1456,7 @@ function ReaderContent({
         <ReaderPageTracker
           leadingPage={leadingPage}
           translations={translations}
-          continuous={!paginated}
+          flow={paginated ? "page" : vertical ? "strip" : "row"}
           session={focusSession}
           pageCount={focusPageCount}
           ready={focusEntry ? true : sessionEpId.current === currentEpId}

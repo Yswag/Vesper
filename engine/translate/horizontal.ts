@@ -10,6 +10,10 @@ export interface HorizontalLayout {
   height: number
 }
 
+export function textSize({ lines, fontSize, lineHeight }: HorizontalLayout, measure: MeasureText = estimateWidth) {
+  return { width: Math.max(...lines.map(measure), 0) * fontSize, height: lines.length * lineHeight }
+}
+
 export type MeasureText = (text: string) => number
 
 interface Token {

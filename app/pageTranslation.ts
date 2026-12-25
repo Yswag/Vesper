@@ -6,13 +6,17 @@ import {
   AiTranslationError,
   disposeTranslateEngine,
   ModelsMissingError,
+  onPageAbove,
+  seamArea,
+  segmentArea,
   segmentPage,
   translateModels,
   translatePage,
   type AiModel,
   type ModelState,
   type ModelStore,
-  type PageSegment,
+  type PageArea,
+  type PageEdges,
   type SourceLanguage,
   type TranslatedPage,
   type TranslateRequest,
@@ -35,6 +39,8 @@ export type TranslationStatus =
   | { kind: "downloading"; progress: number }
   | { kind: "failed" }
 
+export type ReadingFlow = "page" | "row" | "strip"
+
 export interface LanguageChoice {
   chosen: SourceLanguage | null
   automatic: SourceLanguage
@@ -50,7 +56,7 @@ export interface PageTranslations {
   disable(): void
   retry(): void
   cancelDownload(): void
-  focus(session: ChapterSession | undefined, index: number, continuous: boolean): void
+  focus(session: ChapterSession | undefined, index: number, flow: ReadingFlow): void
   setVisible(session: ChapterSession, index: number, segmentId: string, visible: boolean): void
   refresh(): void
   dispose(): void
@@ -74,13 +80,13 @@ export interface PageTranslationsOptions {
 interface Target {
   session: ChapterSession
   index: number
-  segment: PageSegment | null
+  area: PageArea | null
 }
 
 interface Focus {
   session: ChapterSession
   index: number
-  continuous: boolean
+  flow: ReadingFlow
 }
 
 type Entry = { kind: "done"; page: TranslatedPage; fallbackIn: number | null } | { kind: "failed" }
@@ -90,15 +96,16 @@ const MEMORY_RETRY_MS = 3000
 const AHEAD_WIDTHS = 3
 const UNKNOWN_WIDTHS = 1.5
 
-function targetsOf(session: ChapterSession, index: number): Target[] {
-  if (index >= session.pageCount) return []
-  const aspect: number | null = session.aspectOf(index)
-  if (!aspect) return [{ session, index, segment: null }]
-  return segmentPage(aspect).map(segment => ({ session, index, segment }))
+function isSame(a: Target, b: Target): boolean {
+  return a.session === b.session && a.index === b.index && a.area?.id === b.area?.id
 }
 
-function isSame(a: Target, b: Target): boolean {
-  return a.session === b.session && a.index === b.index && a.segment?.id === b.segment?.id
+function widthsOf({ area }: Target): number {
+  return area?.kind === "segment" ? area.segment.widths : UNKNOWN_WIDTHS
+}
+
+function imagePagesOf({ index, area }: Target): number[] {
+  return area?.kind === "seam" ? [index, index + 1] : [index]
 }
 
 export function createPageTranslations({
@@ -133,8 +140,44 @@ export function createPageTranslations({
   const engineKey = (): string => JSON.stringify(aiModel())
   const language = (): SourceLanguage => chosen ?? automatic
   const modelState = (): ModelState => models.state(language())
-  const keyOf = ({ index, segment }: Target): string =>
-    `${language()}|${target()}|${engineKey()}|${index}|${segment?.id ?? ""}`
+  const joinsPages = (): boolean => focused?.flow === "strip" && language() !== "ja"
+  const keyOf = ({ index, area }: Target): string =>
+    [language(), target(), engineKey(), joinsPages(), index, area?.id ?? ""].join("|")
+
+  function targetsOf(session: ChapterSession, index: number): Target[] {
+    if (index >= session.pageCount) return []
+    const aspect: number | null = session.aspectOf(index)
+    if (!aspect) return [{ session, index, area: null }]
+    const joins: boolean = joinsPages()
+    const seams: PageEdges = { top: joins && index > 0, bottom: joins && index < session.pageCount - 1 }
+    return segmentPage(aspect).map(segment => ({ session, index, area: segmentArea(segment, 1 / aspect, seams) }))
+  }
+
+  function donePage(item: Target | undefined): TranslatedPage | null {
+    const entry: Entry | undefined = item && entryOf(item)
+    return entry?.kind === "done" ? entry.page : null
+  }
+
+  function seamBelow(session: ChapterSession, index: number): Target | null {
+    if (!joinsPages() || index < 0 || index + 1 >= session.pageCount) return null
+    const upperAspect: number | null = session.aspectOf(index)
+    const lowerAspect: number | null = session.aspectOf(index + 1)
+    if (!upperAspect || !lowerAspect) return null
+    const upper: Target[] = targetsOf(session, index)
+    const lower: Target[] = targetsOf(session, index + 1)
+    const above: TranslatedPage | null = donePage(upper[upper.length - 1])
+    const below: TranslatedPage | null = donePage(lower[0])
+    if (!above || !below || !(above.touches.bottom || below.touches.top)) return null
+    const heights: [number, number] = [1 / upperAspect, 1 / lowerAspect]
+    const avoid = [...above.blocks, ...below.blocks.map(block => onPageAbove(block, ...heights))].map(block => block.box)
+    return { session, index, area: seamArea(...heights, avoid) }
+  }
+
+  function seamsAround(items: Target[]): Target[] {
+    return items
+      .flatMap(({ session, index }) => [seamBelow(session, index - 1), seamBelow(session, index)])
+      .filter((item): item is Target => item !== null)
+  }
 
   function visibleIn(session: ChapterSession, firstPage: number): Target[] {
     const ids: Set<string> = visible.get(session) ?? new Set()
@@ -143,7 +186,7 @@ export function createPageTranslations({
       .filter(page => page >= firstPage)
       .sort((a, b) => a - b)
       .flatMap(page => targetsOf(session, page))
-      .filter(item => item.segment && ids.has(`${item.index}|${item.segment.id}`))
+      .filter(item => item.area && ids.has(`${item.index}|${item.area.id}`))
   }
 
   function visibleTargets({ session, index }: Focus): Target[] {
@@ -153,25 +196,25 @@ export function createPageTranslations({
 
   function wantedTargets(): Target[] {
     if (!focused) return []
-    const { index, continuous } = focused
-    if (!continuous) return [...targetsOf(focused.session, index), ...targetsOf(focused.session, index + 1)]
+    const { index, flow } = focused
+    if (flow === "page") return [...targetsOf(focused.session, index), ...targetsOf(focused.session, index + 1)]
     const seen: Target[] = visibleTargets(focused)
     const current: Target[] = seen.length ? seen : targetsOf(focused.session, index)
     const last: Target | undefined = current[current.length - 1]
     if (!last) return []
     const { session } = last
-    const wanted: Target[] = [...current]
+    const upcoming: Target[] = []
     let ahead: number = 0
     for (let page: number = last.index; page < session.pageCount && ahead < AHEAD_WIDTHS; page++) {
       const items: Target[] = targetsOf(session, page)
       const from: number = page === last.index ? items.findIndex(item => isSame(item, last)) + 1 : 0
       for (const item of items.slice(from)) {
         if (ahead >= AHEAD_WIDTHS) break
-        wanted.push(item)
-        ahead += item.segment?.widths ?? UNKNOWN_WIDTHS
+        upcoming.push(item)
+        ahead += widthsOf(item)
       }
     }
-    return wanted
+    return [...current, ...seamsAround(current), ...upcoming, ...seamsAround(upcoming)]
   }
 
   function entryOf(item: Target): Entry | undefined {
@@ -223,6 +266,12 @@ export function createPageTranslations({
     return next
   }
 
+  async function loadImage(session: ChapterSession, index: number): Promise<Data> {
+    const data: Data | null = Data.fromUint8Array(await session.pageImage(index))
+    if (!data) throw new Error(`第 ${index + 1} 頁無法轉成 Data`)
+    return data
+  }
+
   async function measure(item: Target): Promise<void> {
     try {
       await item.session.loadPage(item.index)
@@ -233,8 +282,9 @@ export function createPageTranslations({
   }
 
   async function run(item: Target): Promise<void> {
-    const { session, index, segment } = item
-    if (!segment) return measure(item)
+    const { session, index, area } = item
+    if (!area) return measure(item)
+    const pages: number[] = imagePagesOf(item)
     const from: SourceLanguage = language()
     const locale: LocaleId = target()
     const engine: string = engineKey()
@@ -253,12 +303,9 @@ export function createPageTranslations({
     const { sourceKey, comicId, epId } = session.ref
     const request = (backend: TranslationBackend): Promise<TranslatedPage | null> =>
       translate({
-        page: { sourceKey, comicId, epId, imageKey: session.imageKey(index), language: from, segment },
-        loadImage: async () => {
-          const data: Data | null = Data.fromUint8Array(await session.pageImage(index))
-          if (!data) throw new Error(`第 ${index + 1} 頁無法轉成 Data`)
-          return data
-        },
+        page: { sourceKey, comicId, epId, imageKey: pages.map(page => session.imageKey(page)).join("\n"), language: from },
+        area,
+        loadImages: () => Promise.all(pages.map(page => loadImage(session, page))),
         target: locale,
         backend,
         isCancelled,
@@ -287,7 +334,7 @@ export function createPageTranslations({
       const page: TranslatedPage | null =
         answer instanceof AiTranslationError ? await request({ kind: "system", host }) : answer
       if (!page || isCancelled()) return
-      log("debug", "translate", `第 ${index + 1} 頁 ${segment.id} 譯好 ${page.blocks.length} 塊 ${Date.now() - started}ms`)
+      log("debug", "translate", `第 ${index + 1} 頁 ${area.id} 譯好 ${page.blocks.length} 塊 ${Date.now() - started}ms`)
       const fellBack: boolean = failure !== null || (aiDown && aiModel() !== null)
       record(item, { kind: "done", page, fallbackIn: fellBack ? startedIn : null })
     } catch (error: unknown) {
@@ -377,10 +424,10 @@ export function createPageTranslations({
     },
     pagesOf(session: ChapterSession, index: number): TranslatedPage[] {
       if (!enabled) return []
-      return targetsOf(session, index).flatMap(item => {
-        const entry: Entry | undefined = entryOf(item)
-        return entry?.kind === "done" ? [entry.page] : []
-      })
+      const own: (TranslatedPage | null)[] = targetsOf(session, index).map(donePage)
+      const next: TranslatedPage | null = donePage(seamBelow(session, index) ?? undefined)
+      const previous: TranslatedPage | null = donePage(seamBelow(session, index - 1) ?? undefined)?.below ?? null
+      return [previous, ...own, next].filter((page): page is TranslatedPage => page !== null)
     },
     subscribe: changes.subscribe,
     enable(): void {
@@ -400,9 +447,9 @@ export function createPageTranslations({
       begin()
     },
     cancelDownload: models.cancel,
-    focus(session: ChapterSession | undefined, index: number, continuous: boolean): void {
+    focus(session: ChapterSession | undefined, index: number, flow: ReadingFlow): void {
       moveTo(() => {
-        focused = session ? { session, index, continuous } : null
+        focused = session ? { session, index, flow } : null
       })
     },
     setVisible(session: ChapterSession, index: number, segmentId: string, isVisible: boolean): void {

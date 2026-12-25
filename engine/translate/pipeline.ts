@@ -1,22 +1,26 @@
 import type { LocaleId } from "../../i18n"
 import { log } from "../log"
+import { blocksInArea, onPageBelow, piecesOf, type PageArea, type PageEdges } from "./areas"
 import type { MeasureText } from "./horizontal"
-import { blocksOnPage, speechBlocks, type RecognizedPage, type SpeechBlock } from "./layout"
+import { speechBlocks, type RecognizedPage } from "./layout"
 import { translateModels } from "./models"
 import { placeBlocks, type BlockPlacement, type PlacementFrame, type TranslatedBlock } from "./placement"
-import { createPageRecognizer, type PageRecognizer } from "./recognizer"
+import { createPageRecognizer, type ImagePiece, type PageRecognizer } from "./recognizer"
 import { translateResults, translationKey, type PageKey, type ResultStore, type StoredTranslation } from "./store"
 import { createTranslator, type PageTranslator, type TranslationBackend } from "./translators"
 
 export interface TranslatedPage {
   target: LocaleId
   blocks: TranslatedBlock[]
+  touches: PageEdges
+  below: TranslatedPage | null
   place(frame: PlacementFrame, measure?: MeasureText): BlockPlacement[]
 }
 
 export interface TranslateRequest {
-  page: PageKey
-  loadImage: () => Promise<Data>
+  page: Omit<PageKey, "areaId">
+  area: PageArea
+  loadImages: () => Promise<Data[]>
   target: LocaleId
   backend: TranslationBackend
   isCancelled?: () => boolean
@@ -33,12 +37,28 @@ export interface PagePipelineOptions {
   translatorOf?: (backend: TranslationBackend) => PageTranslator
 }
 
-function translatedPage(blocks: TranslatedBlock[], target: LocaleId): TranslatedPage {
-  return { target, blocks, place: (frame, measure) => placeBlocks(blocks, frame, target, measure) }
+const NO_EDGES: PageEdges = { top: false, bottom: false }
+
+function translatedPage(
+  blocks: TranslatedBlock[],
+  target: LocaleId,
+  touches: PageEdges = NO_EDGES,
+  below: TranslatedPage | null = null
+): TranslatedPage {
+  return { target, blocks, touches, below, place: (frame, measure) => placeBlocks(blocks, frame, target, measure) }
+}
+
+function keyOf({ page, area }: TranslateRequest): PageKey {
+  return { ...page, areaId: area.id }
 }
 
 function matches(stored: StoredTranslation, source: string[]): boolean {
   return stored.texts.length === source.length && JSON.stringify(stored.source) === JSON.stringify(source)
+}
+
+async function loadPieces(area: PageArea, loadImages: () => Promise<Data[]>): Promise<ImagePiece[]> {
+  const images: Data[] = await loadImages()
+  return piecesOf(area).map((range, at) => ({ ...range, image: images[at] }))
 }
 
 export function createPagePipeline({
@@ -49,16 +69,17 @@ export function createPagePipeline({
   const translating: Map<string, Promise<string[]>> = new Map()
   let recognizing: Promise<unknown> = Promise.resolve()
 
-  function recognize({ page, loadImage, isCancelled }: TranslateRequest): Promise<RecognizedPage | null> {
+  function recognize(request: TranslateRequest): Promise<RecognizedPage | null> {
+    const { area, loadImages, isCancelled } = request
+    const page: PageKey = keyOf(request)
     const task: Promise<RecognizedPage | null> = recognizing.then(async () => {
       if (isCancelled?.()) return null
       const stored: RecognizedPage | null = await store.recognition(page)
       if (stored) return stored
       const started: number = Date.now()
       const result: RecognizedPage | null = await recognizer.recognize({
-        image: await loadImage(),
+        pieces: await loadPieces(area, loadImages),
         language: page.language,
-        segment: page.segment,
         isCancelled,
       })
       log("debug", "translate", `辨識 ${Date.now() - started}ms`)
@@ -69,7 +90,9 @@ export function createPagePipeline({
     return task
   }
 
-  async function translate({ page, target, backend }: TranslateRequest, source: string[]): Promise<string[]> {
+  async function translate(request: TranslateRequest, source: string[]): Promise<string[]> {
+    const { target, backend } = request
+    const page: PageKey = keyOf(request)
     const translator: PageTranslator = translatorOf(backend)
     const stored: StoredTranslation | null = await store.translation(page, translator.id, target)
     if (stored && matches(stored, source)) return stored.texts
@@ -91,15 +114,19 @@ export function createPagePipeline({
 
   return {
     async translatePage(request: TranslateRequest): Promise<TranslatedPage | null> {
-      const { language, segment } = request.page
-      if (language === request.target) return translatedPage([], request.target)
+      const { target, area } = request
+      const { language } = request.page
+      if (language === target) return translatedPage([], target)
       const recognized: RecognizedPage | null = await recognize(request)
       if (!recognized || request.isCancelled?.()) return null
-      const blocks: SpeechBlock[] = blocksOnPage(speechBlocks(recognized, language), segment)
-      if (!blocks.length) return translatedPage([], request.target)
+      const { blocks, touches } = blocksInArea(speechBlocks(recognized, language), area)
+      if (!blocks.length) return translatedPage([], target, touches)
       const texts: string[] = await translate(request, blocks.map(block => block.text))
       if (request.isCancelled?.()) return null
-      return translatedPage(blocks.map((block, at) => ({ ...block, translated: texts[at] })), request.target)
+      const translated: TranslatedBlock[] = blocks.map((block, at) => ({ ...block, translated: texts[at] }))
+      if (area.kind === "segment") return translatedPage(translated, target, touches)
+      const lower: TranslatedBlock[] = translated.map(block => onPageBelow(block, area.upperWidths, area.lowerWidths))
+      return translatedPage(translated, target, touches, translatedPage(lower, target))
     },
     dispose: () => recognizer.dispose(),
   }

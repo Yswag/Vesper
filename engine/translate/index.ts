@@ -1,11 +1,13 @@
 import { translateModels } from "./models"
 import type { PagePipeline, TranslatedPage, TranslateRequest } from "./pipeline"
 
+export { onPageAbove, seamArea, segmentArea } from "./areas"
 export { AiTranslationError } from "./errors"
 export { detectSourceLanguage, isSourceLanguage, SOURCE_LANGUAGES } from "./language"
 export { ModelsMissingError, translateModels } from "./models"
 export { segmentPage } from "./segments"
 export type { MeasureText } from "./horizontal"
+export type { PageArea, PageEdges } from "./areas"
 export type { SourceLanguage } from "./language"
 export type { DownloadProgress, ModelState, ModelStore } from "./models"
 export type { TranslatedPage, TranslateRequest } from "./pipeline"

@@ -1,6 +1,6 @@
 import type { LocaleId } from "../../i18n"
 import type { SlotHalf } from "../pageslots"
-import { layoutHorizontal, type HorizontalLayout, type MeasureText } from "./horizontal"
+import { layoutHorizontal, textSize, type HorizontalLayout, type MeasureText } from "./horizontal"
 import type { Box, SpeechBlock } from "./layout"
 import { layoutVertical, type VerticalLayout } from "./vertical"
 
@@ -13,6 +13,7 @@ export type BlockText = { kind: "columns"; layout: VerticalLayout } | { kind: "r
 export interface BlockPlacement {
   id: string
   box: Box
+  panel: Box
   radius: number
   background: string
   ink: string
@@ -27,7 +28,9 @@ export interface PlacementFrame {
 
 const TEXT_INSET = 3
 const MAX_RADIUS = 10
+const CROSSING_SLACK = 1
 const RADIUS_RATIO = 0.25
+const PANEL_PADDING = 4
 const DARK_INK = "#000000"
 const LIGHT_INK = "#ffffff"
 const INK_THRESHOLD = 0.179
@@ -48,6 +51,22 @@ function centered(start: number, size: number, needed: number, limit: number): n
   return Math.max(0, Math.min(limit - needed, start + (size - needed) / 2))
 }
 
+function centeredAcross(start: number, size: number, needed: number, limit: number): number {
+  const crosses: boolean = start < -CROSSING_SLACK || start + size > limit + CROSSING_SLACK
+  return crosses ? start + (size - needed) / 2 : centered(start, size, needed, limit)
+}
+
+function panelBehind(text: HorizontalLayout, box: Box, source: Box, measure?: MeasureText): Box {
+  const size = textSize(text, measure)
+  const centerX: number = box.x + box.width / 2
+  const centerY: number = box.y + box.height / 2
+  const left: number = Math.min(source.x, centerX - size.width / 2 - PANEL_PADDING)
+  const top: number = Math.min(source.y, centerY - size.height / 2 - PANEL_PADDING)
+  const right: number = Math.max(source.x + source.width, centerX + size.width / 2 + PANEL_PADDING)
+  const bottom: number = Math.max(source.y + source.height, centerY + size.height / 2 + PANEL_PADDING)
+  return { x: left, y: top, width: right - left, height: bottom - top }
+}
+
 function placeBlock(
   block: TranslatedBlock,
   page: { width: number; height: number },
@@ -64,15 +83,24 @@ function placeBlock(
     text.kind === "columns"
       ? { width: Math.max(width, text.layout.columns.length * text.layout.columnWidth), height }
       : { width: text.layout.width, height: text.layout.height }
-  const box = { width: inner.width + TEXT_INSET * 2, height: inner.height + TEXT_INSET * 2 }
+  const size = { width: inner.width + TEXT_INSET * 2, height: inner.height + TEXT_INSET * 2 }
+  const box: Box = {
+    x: centered(block.box.x * page.width, block.box.width * page.width, size.width, page.width),
+    y: centeredAcross(block.box.y * page.height, block.box.height * page.height, size.height, page.height),
+    ...size,
+  }
+  const source: Box = {
+    x: block.source.x * page.width,
+    y: block.source.y * page.height,
+    width: block.source.width * page.width,
+    height: block.source.height * page.height,
+  }
+  const panel: Box = text.kind === "rows" ? panelBehind(text.layout, box, source, measure) : box
   return {
     id: block.id,
-    box: {
-      x: centered(block.box.x * page.width, block.box.width * page.width, box.width, page.width),
-      y: centered(block.box.y * page.height, block.box.height * page.height, box.height, page.height),
-      ...box,
-    },
-    radius: Math.min(MAX_RADIUS, Math.min(box.width, box.height) * RADIUS_RATIO),
+    box,
+    panel,
+    radius: Math.min(MAX_RADIUS, Math.min(panel.width, panel.height) * RADIUS_RATIO),
     background: block.background,
     ink: inkOn(block.background),
     text,
@@ -89,6 +117,10 @@ export function placeBlocks(
   const shift: number = half === "right" ? width : 0
   return blocks
     .map(block => placeBlock(block, page, target, measure))
-    .map(placed => ({ ...placed, box: { ...placed.box, x: placed.box.x - shift } }))
+    .map(placed => ({
+      ...placed,
+      box: { ...placed.box, x: placed.box.x - shift },
+      panel: { ...placed.panel, x: placed.panel.x - shift },
+    }))
     .filter(({ box }) => box.x < width && box.x + box.width > 0)
 }
