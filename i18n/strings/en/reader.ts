@@ -43,6 +43,7 @@ export default {
   cornerPage: "Show Page Number",
   cornerTime: "Show Time & Battery",
   upscaleRequiresPro: "Super Resolution needs Scripting Pro",
+  translateRequiresPro: "Translation needs Scripting Pro",
   prefetch: "Image Prefetch",
   prefetchPages: { one: "{n} page", other: "{n} pages" },
   prefetchOff: "Off",

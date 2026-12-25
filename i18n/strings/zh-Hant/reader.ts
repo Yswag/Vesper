@@ -43,6 +43,7 @@ export default {
   cornerPage: "顯示頁碼",
   cornerTime: "顯示時間、電量",
   upscaleRequiresPro: "超解析度需要 Scripting Pro",
+  translateRequiresPro: "翻譯需要 Scripting Pro",
   prefetch: "圖片預取",
   prefetchPages: { one: "{n} 頁", other: "{n} 頁" },
   prefetchOff: "關閉",

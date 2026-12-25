@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><script src="/ort.min.js"></script></head>
+<body>
+<script>
+ort.env.wasm.wasmPaths = location.origin + "/";
+ort.env.wasm.numThreads = Math.min(8, navigator.hardwareConcurrency || 2);
+
+const DETECT_SIDE = 640;
+const MIN_SCORE = { bubble: 0.4, text: 0.4, free: 0.5 };
+const LINE_SIDE = 1280;
+const LINE_PIXEL = 0.3;
+const LINE_SCORE = 0.5;
+const LINE_UNCLIP = 1.6;
+const REC_HEIGHT = 48;
+const VERTICAL_RATIO = 1.5;
+const DIGIT_CONFIDENCE = 0.9;
+const DARK_BACKGROUND = 110;
+const DARK_INK = 110;
+const LIGHT_INK = 150;
+const CELL_PADDING = 3;
+const MEAN = [0.406, 0.456, 0.485];
+const STD = [0.225, 0.224, 0.229];
+
+let regionModel, lineModel, textModel, charset;
+
+window.cancelRun = false;
+
+const hostTurn = new MessageChannel();
+const waiting = [];
+hostTurn.port1.onmessage = () => waiting.shift()?.();
+function yieldToHost() {
+  return new Promise(resolve => {
+    waiting.push(resolve);
+    hostTurn.port2.postMessage(0);
+  });
+}
+
+async function createSession(role) {
+  const response = await fetch("/models/" + role);
+  if (!response.ok) throw new Error("missing model " + role);
+  return ort.InferenceSession.create(await response.arrayBuffer(), { executionProviders: ["wasm"] });
+}
+
+window.initEngine = async () => {
+  regionModel = await createSession("regions");
+  lineModel = await createSession("lines");
+  textModel = await createSession("text");
+  const dict = await (await fetch("/dict.txt")).text();
+  charset = ["", ...dict.replace(/\r/g, "").replace(/\n$/, "").split("\n"), " "];
+  return true;
+};
+
+function createCanvas(width, height) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
+function release(canvas) {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+function toTensor(source, width, height, convert) {
+  const canvas = createCanvas(width, height);
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.imageSmoothingQuality = "high";
+  context.drawImage(source, 0, 0, width, height);
+  const pixels = context.getImageData(0, 0, width, height).data;
+  release(canvas);
+  const count = width * height;
+  const data = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) convert(data, count, i, pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2]);
+  return new ort.Tensor("float32", data, [1, 3, height, width]);
+}
+
+async function findRegions(page) {
+  const images = toTensor(page, DETECT_SIDE, DETECT_SIDE, (data, count, i, r, g, b) => {
+    data[i] = r / 255;
+    data[count + i] = g / 255;
+    data[count * 2 + i] = b / 255;
+  });
+  const size = new ort.Tensor("int64", BigInt64Array.from([BigInt(page.width), BigInt(page.height)]), [1, 2]);
+  const { labels, boxes, scores } = await regionModel.run({ images, orig_target_sizes: size });
+  const regions = [];
+  for (let i = 0; i < scores.data.length; i++) {
+    const kind = ["bubble", "text", "free"][Number(labels.data[i])];
+    if (scores.data[i] < MIN_SCORE[kind]) continue;
+    const [x0, y0, x1, y1] = boxes.data.slice(i * 4, i * 4 + 4);
+    regions.push({ kind, score: scores.data[i], box: clampBox(page, x0, y0, x1, y1) });
+  }
+  return regions;
+}
+
+function clampBox(page, x0, y0, x1, y1) {
+  const left = Math.max(0, x0), top = Math.max(0, y0);
+  return { x: left, y: top, width: Math.min(page.width, x1) - left, height: Math.min(page.height, y1) - top };
+}
+
+async function findLines(page) {
+  const scale = Math.min(1, LINE_SIDE / Math.max(page.width, page.height));
+  const width = Math.max(32, Math.round((page.width * scale) / 32) * 32);
+  const height = Math.max(32, Math.round((page.height * scale) / 32) * 32);
+  const input = toTensor(page, width, height, (data, count, i, r, g, b) => {
+    data[i] = (b / 255 - MEAN[0]) / STD[0];
+    data[count + i] = (g / 255 - MEAN[1]) / STD[1];
+    data[count * 2 + i] = (r / 255 - MEAN[2]) / STD[2];
+  });
+  const output = await lineModel.run({ [lineModel.inputNames[0]]: input });
+  const map = output[lineModel.outputNames[0]].data;
+  const seen = new Uint8Array(width * height);
+  const boxes = [];
+  for (let start = 0; start < map.length; start++) {
+    if (seen[start] || map[start] <= LINE_PIXEL) continue;
+    const stack = [start];
+    seen[start] = 1;
+    let x0 = width, y0 = height, x1 = 0, y1 = 0, sum = 0, count = 0;
+    const visit = next => {
+      if (seen[next] || map[next] <= LINE_PIXEL) return;
+      seen[next] = 1;
+      stack.push(next);
+    };
+    while (stack.length) {
+      const at = stack.pop();
+      const x = at % width, y = (at - x) / width;
+      sum += map[at];
+      count++;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      if (x > 0) visit(at - 1);
+      if (x < width - 1) visit(at + 1);
+      if (y > 0) visit(at - width);
+      if (y < height - 1) visit(at + width);
+    }
+    if (count < 20 || sum / count < LINE_SCORE) continue;
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    const grow = (w * h * LINE_UNCLIP) / (2 * (w + h));
+    const sx = page.width / width, sy = page.height / height;
+    boxes.push(clampBox(page, (x0 - grow) * sx, (y0 - grow) * sy, (x1 + 1 + grow) * sx, (y1 + 1 + grow) * sy));
+  }
+  return boxes;
+}
+
+function isVertical(box) {
+  return box.height > box.width * VERTICAL_RATIO;
+}
+
+function cropLine(page, box) {
+  const width = Math.max(1, Math.round(box.width)), height = Math.max(1, Math.round(box.height));
+  const vertical = isVertical({ width, height });
+  const canvas = vertical ? createCanvas(height, width) : createCanvas(width, height);
+  const context = canvas.getContext("2d");
+  if (vertical) {
+    context.translate(0, width);
+    context.rotate(-Math.PI / 2);
+  }
+  context.drawImage(page, box.x, box.y, box.width, box.height, 0, 0, width, height);
+  return canvas;
+}
+
+async function readText(page, box) {
+  const crop = cropLine(page, box);
+  const width = Math.max(REC_HEIGHT, Math.ceil((REC_HEIGHT * crop.width) / crop.height / 8) * 8);
+  const input = toTensor(crop, width, REC_HEIGHT, (data, count, i, r, g, b) => {
+    data[i] = b / 127.5 - 1;
+    data[count + i] = g / 127.5 - 1;
+    data[count * 2 + i] = r / 127.5 - 1;
+  });
+  release(crop);
+  const output = (await textModel.run({ [textModel.inputNames[0]]: input }))[textModel.outputNames[0]];
+  const [, steps, classes] = output.dims;
+  let text = "", previous = 0, confidence = 1;
+  for (let step = 0; step < steps; step++) {
+    const offset = step * classes;
+    let best = 0;
+    for (let k = 1; k < classes; k++) if (output.data[offset + k] > output.data[offset + best]) best = k;
+    if (best && best !== previous) {
+      text += charset[best] ?? "";
+      confidence = Math.min(confidence, output.data[offset + best]);
+    }
+    previous = best;
+  }
+  return { text: text.trim(), confidence };
+}
+
+function glyphCells(page, box) {
+  const left = Math.floor(box.x), top = Math.floor(box.y);
+  const width = Math.max(1, Math.round(box.width)), height = Math.max(1, Math.round(box.height));
+  const pixels = page.getContext("2d").getImageData(left, top, width, height).data;
+  let sum = 0;
+  for (let i = 0; i < pixels.length; i += 4) sum += pixels[i];
+  const dark = sum / (width * height) < DARK_BACKGROUND;
+  const hasInk = y => {
+    for (let x = 0; x < width; x++) {
+      const value = pixels[(y * width + x) * 4];
+      if (dark ? value > LIGHT_INK : value < DARK_INK) return true;
+    }
+    return false;
+  };
+  const cells = [];
+  let start = -1;
+  for (let y = 0; y <= height; y++) {
+    const ink = y < height && hasInk(y);
+    if (ink && start < 0) start = y;
+    if (ink || start < 0) continue;
+    const from = Math.max(0, start - CELL_PADDING), to = Math.min(height, y + CELL_PADDING);
+    cells.push({ x: box.x, y: box.y + from, width: box.width, height: to - from });
+    start = -1;
+  }
+  return cells;
+}
+
+async function readUprightDigits(page, box) {
+  const parts = [];
+  let pending = null, found = false;
+  const flush = async () => {
+    if (pending) parts.push((await readText(page, pending)).text);
+    pending = null;
+  };
+  for (const cell of glyphCells(page, box)) {
+    const { text, confidence } = await readText(page, cell);
+    if (/^\d{2,}$/.test(text) && confidence >= DIGIT_CONFIDENCE) {
+      await flush();
+      parts.push(text);
+      found = true;
+    } else {
+      pending = pending ? { ...pending, height: cell.y + cell.height - pending.y } : cell;
+    }
+  }
+  if (!found) return null;
+  await flush();
+  return parts.join("");
+}
+
+async function readLine(page, box) {
+  const { text } = await readText(page, box);
+  if (!isVertical(box) || !/\d/.test(text)) return text;
+  return (await readUprightDigits(page, box)) ?? text;
+}
+
+function holdsCenter(outer, inner) {
+  const x = inner.x + inner.width / 2, y = inner.y + inner.height / 2;
+  return x >= outer.x && x <= outer.x + outer.width && y >= outer.y && y <= outer.y + outer.height;
+}
+
+window.recognizePage = async url => {
+  window.cancelRun = false;
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  const page = createCanvas(image.naturalWidth, image.naturalHeight);
+  page.getContext("2d").drawImage(image, 0, 0);
+  image.src = "";
+  try {
+    const regions = await findRegions(page);
+    const lines = [];
+    if (regions.length) {
+      for (const box of await findLines(page)) {
+        if (!regions.some(region => holdsCenter(region.box, box))) continue;
+        await yieldToHost();
+        if (window.cancelRun) return "null";
+        const text = await readLine(page, box);
+        if (text) lines.push({ box, text });
+      }
+    }
+    return JSON.stringify({ width: page.width, height: page.height, regions, lines });
+  } finally {
+    release(page);
+  }
+};
+</script>
+</body>
+</html>

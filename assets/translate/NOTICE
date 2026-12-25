@@ -1,0 +1,22 @@
+Vesper OCR models v1
+
+These files are unmodified copies of third-party models. Each source repository
+is labelled Apache-2.0 by its publisher. See LICENSE for the license text.
+
+detector-v4-s_int8.onnx
+  Source:   https://huggingface.co/ogkalu/comic-text-and-bubble-detector
+  Revision: 16e8a622f91fabc6b5b65c96d32d1183f8843546
+  Size:     11120765
+  SHA-256:  5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79
+
+manga_det_v0.2.onnx
+  Source:   https://huggingface.co/ogkalu/ppocr-v6-onnx
+  Revision: 1b57232dee03cd997220c7ac8bc86cba162a17b8
+  Size:     1816954
+  SHA-256:  d132078c46e292b226fb5a2ca52a7612ad319262dfdf493e7d8e3be435295978
+
+manga_rec_v0.2.onnx
+  Source:   https://huggingface.co/ogkalu/ppocr-v6-onnx
+  Revision: 1b57232dee03cd997220c7ac8bc86cba162a17b8
+  Size:     21167540
+  SHA-256:  de12c84c63e62c80339e882e675983d886670dcb6f0147e1ed041afd6fa81888

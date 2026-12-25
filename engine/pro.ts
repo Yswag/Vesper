@@ -2,23 +2,30 @@ import { Script } from "scripting"
 
 import { t } from "../i18n"
 
-export type ProFeature = "aidoku" | "mihon" | "upscale"
+export type ProFeature = "aidoku" | "mihon" | "upscale" | "translate"
 
 export function hasPro(): boolean {
   return Script.hasFullAccess()
+}
+
+function proMessage(feature: ProFeature): string {
+  switch (feature) {
+    case "aidoku":
+      return t("sources.aidoku.requiresPro")
+    case "mihon":
+      return t("sources.mihon.requiresPro")
+    case "upscale":
+      return t("reader.upscaleRequiresPro")
+    case "translate":
+      return t("reader.translateRequiresPro")
+  }
 }
 
 export class ProRequiredError extends Error {
   readonly feature: ProFeature
 
   constructor(feature: ProFeature) {
-    super(
-      feature === "aidoku"
-        ? t("sources.aidoku.requiresPro")
-        : feature === "mihon"
-          ? t("sources.mihon.requiresPro")
-          : t("reader.upscaleRequiresPro")
-    )
+    super(proMessage(feature))
     this.name = "ProRequiredError"
     this.feature = feature
   }

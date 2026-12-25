@@ -1,0 +1,86 @@
+import type { LocaleId } from "../../i18n"
+import { speechBlocks, type RecognizedPage, type SpeechBlock } from "./layout"
+import { translateModels } from "./models"
+import { createPageRecognizer, type PageRecognizer } from "./recognizer"
+import { createResultStore, translationKey, type PageKey, type ResultStore, type StoredTranslation } from "./store"
+import { createTranslator, type PageTranslator, type TranslationBackend } from "./translators"
+
+export interface TranslatedBlock extends SpeechBlock {
+  translated: string
+}
+
+export interface TranslateRequest {
+  page: PageKey
+  path: string
+  target: LocaleId
+  backend: TranslationBackend
+  isCancelled?: () => boolean
+}
+
+export interface PagePipeline {
+  translatePage(request: TranslateRequest): Promise<TranslatedBlock[] | null>
+  dispose(): Promise<void>
+}
+
+export interface PagePipelineOptions {
+  recognizer?: PageRecognizer
+  store?: ResultStore
+  translatorOf?: (backend: TranslationBackend) => PageTranslator
+}
+
+function matches(stored: StoredTranslation, source: string[]): boolean {
+  return stored.texts.length === source.length && JSON.stringify(stored.source) === JSON.stringify(source)
+}
+
+export function createPagePipeline({
+  recognizer = createPageRecognizer({ models: translateModels }),
+  store = createResultStore(),
+  translatorOf = createTranslator,
+}: PagePipelineOptions = {}): PagePipeline {
+  const translating: Map<string, Promise<string[]>> = new Map()
+  let recognizing: Promise<unknown> = Promise.resolve()
+
+  function recognize({ page, path, isCancelled }: TranslateRequest): Promise<RecognizedPage | null> {
+    const task: Promise<RecognizedPage | null> = recognizing.then(async () => {
+      if (isCancelled?.()) return null
+      const stored: RecognizedPage | null = await store.recognition(page)
+      if (stored) return stored
+      const result: RecognizedPage | null = await recognizer.recognize(path, isCancelled)
+      if (result) await store.saveRecognition(page, result)
+      return result
+    })
+    recognizing = task.catch(() => undefined)
+    return task
+  }
+
+  async function translate({ page, target, backend }: TranslateRequest, source: string[]): Promise<string[]> {
+    const translator: PageTranslator = translatorOf(backend)
+    const stored: StoredTranslation | null = await store.translation(page, translator.id, target)
+    if (stored && matches(stored, source)) return stored.texts
+
+    const key: string = translationKey(page, translator.id, target)
+    const pending: Promise<string[]> | undefined = translating.get(key)
+    if (pending) return pending
+    const task: Promise<string[]> = (async () => {
+      const texts: string[] = await translator.translate(source, target)
+      if (texts.length !== source.length) throw new Error("譯文數量與原文不符")
+      await store.saveTranslation(page, translator.id, target, { source, texts })
+      return texts
+    })().finally(() => translating.delete(key))
+    translating.set(key, task)
+    return task
+  }
+
+  return {
+    async translatePage(request: TranslateRequest): Promise<TranslatedBlock[] | null> {
+      const recognized: RecognizedPage | null = await recognize(request)
+      if (!recognized || request.isCancelled?.()) return null
+      const blocks: SpeechBlock[] = speechBlocks(recognized)
+      if (!blocks.length) return []
+      const texts: string[] = await translate(request, blocks.map(block => block.text))
+      if (request.isCancelled?.()) return null
+      return blocks.map((block, at) => ({ ...block, translated: texts[at] }))
+    },
+    dispose: () => recognizer.dispose(),
+  }
+}
