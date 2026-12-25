@@ -579,16 +579,6 @@ function ReaderContent({
             if (alive) restored.current = true
           }, 800)
         }
-        setProgress({
-          sourceKey,
-          comicId,
-          title: comicTitle,
-          cover: comicCover,
-          epId: currentEpId,
-          epTitle: title,
-          pageCount: result.pageCount,
-          offline: result.local ? true : undefined,
-        }, { notify: false })
       } catch (error) {
         if (alive) {
           setStatus({ kind: "error", message: error instanceof Error ? error.message : String(error) })

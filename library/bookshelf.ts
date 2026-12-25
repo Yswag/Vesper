@@ -306,6 +306,7 @@ export function listProgress(): Progress[] {
 }
 
 export function setProgress(entry: Omit<Progress, "updatedAt">, options: { notify?: boolean } = {}) {
+  if (entry.pageCount === 0) return
   const now = Date.now()
   mutate((library, replaying) => {
     const key = keyOf(entry.sourceKey, entry.comicId)
