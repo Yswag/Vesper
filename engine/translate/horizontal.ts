@@ -2,9 +2,18 @@ import { MAX_FONT } from "./layout"
 
 export interface HorizontalLayout {
   fontSize: number
+  lineHeight: number
   lines: string[]
   width: number
   height: number
+}
+
+export type MeasureText = (text: string) => number
+
+interface Token {
+  text: string
+  width: number
+  space: boolean
 }
 
 const MIN_FONT = 8
@@ -26,36 +35,51 @@ function glyphWidth(char: string): number {
   return GLYPH_WIDTHS.find(([pattern]) => pattern.test(char))?.[1] ?? 1
 }
 
-function textWidth(text: string): number {
-  return [...text].reduce((sum, char) => sum + glyphWidth(char), 0) * WIDTH_MARGIN
+function estimateWidth(text: string): number {
+  return [...text].reduce((sum, char) => sum + glyphWidth(char), 0)
 }
 
-function wrap(tokens: string[], capacity: number): string[] {
+function wrap(tokens: Token[], capacity: number): string[] {
   const lines: string[] = []
   let line: string = ""
+  let used: number = 0
   for (const token of tokens) {
-    if (line && textWidth((line + token).trimEnd()) > capacity) {
+    if (line && !token.space && used + token.width > capacity) {
       lines.push(line.trimEnd())
       line = ""
+      used = 0
     }
-    line += line ? token : token.trimStart()
+    if (!line && token.space) continue
+    line += token.text
+    used += token.width
   }
-  if (line.trim()) lines.push(line.trimEnd())
+  if (line) lines.push(line.trimEnd())
   return lines
 }
 
-export function layoutHorizontal(text: string, width: number, height: number): HorizontalLayout {
-  const tokens: string[] = text.match(TOKEN) ?? [text]
-  const widest: number = Math.max(...tokens.map(token => textWidth(token.trim())))
+export function layoutHorizontal(
+  text: string,
+  width: number,
+  height: number,
+  measure: MeasureText = estimateWidth
+): HorizontalLayout {
+  const tokens: Token[] = (text.match(TOKEN) ?? [text]).map(token => ({
+    text: token,
+    width: measure(token) * WIDTH_MARGIN,
+    space: !token.trim(),
+  }))
+  const widest: number = Math.max(...tokens.map(token => (token.space ? 0 : token.width)))
   for (let fontSize: number = MAX_FONT; fontSize >= MIN_FONT; fontSize -= FONT_STEP) {
     if (widest * fontSize > width) continue
     const lines: string[] = wrap(tokens, width / fontSize)
-    if (lines.length * fontSize * LINE_HEIGHT <= height) return { fontSize, lines, width, height }
+    const lineHeight: number = fontSize * LINE_HEIGHT
+    if (lines.length * lineHeight <= height) return { fontSize, lineHeight, lines, width, height }
   }
   const needed: number = Math.max(width, widest * MIN_FONT)
   const lines: string[] = wrap(tokens, needed / MIN_FONT)
   return {
     fontSize: MIN_FONT,
+    lineHeight: MIN_FONT * LINE_HEIGHT,
     lines,
     width: needed,
     height: Math.max(height, lines.length * MIN_FONT * LINE_HEIGHT),

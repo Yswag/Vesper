@@ -7,7 +7,7 @@ import type { RecognizedPage } from "./layout"
 import { ModelsMissingError, type ModelRole, type ModelStore } from "./models"
 
 export interface PageRecognizer {
-  recognize(path: string, isCancelled?: () => boolean): Promise<RecognizedPage | null>
+  recognize(image: Data, isCancelled?: () => boolean): Promise<RecognizedPage | null>
   dispose(): Promise<void>
 }
 
@@ -48,7 +48,7 @@ function assetsOf(models: Record<ModelRole, string>): Asset[] {
   ]
 }
 
-function respond(path: string, type: string, gzip: boolean = false): HttpResponse {
+function respond(body: Data, type: string, gzip: boolean = false): HttpResponse {
   return HttpResponse.raw(200, "OK", {
     headers: {
       "Content-Type": type,
@@ -58,7 +58,7 @@ function respond(path: string, type: string, gzip: boolean = false): HttpRespons
       "Cross-Origin-Resource-Policy": "same-origin",
       ...(gzip ? { "Content-Encoding": "gzip" } : {}),
     },
-    body: FileManager.readAsDataSync(path),
+    body,
   })
 }
 
@@ -71,7 +71,7 @@ export function createPageRecognizer({
   requireAccess = () => requirePro("translate"),
 }: PageRecognizerOptions): PageRecognizer {
   let session: Session | null = null
-  let activePath: string | null = null
+  let activeImage: Data | null = null
   let requestId: number = 0
   let queue: Promise<unknown> = Promise.resolve()
 
@@ -93,10 +93,10 @@ export function createPageRecognizer({
     const assets: Asset[] = assetsOf(models.verifiedPaths())
     const server: HttpServer = new HttpServer()
     for (const asset of assets) {
-      server.registerHandler(asset.route, () => respond(asset.path, asset.type, asset.gzip))
+      server.registerHandler(asset.route, () => respond(FileManager.readAsDataSync(asset.path), asset.type, asset.gzip))
     }
     server.registerHandler(PAGE_ROUTE, () =>
-      activePath ? respond(activePath, "application/octet-stream") : HttpResponse.notFound()
+      activeImage ? respond(activeImage, "application/octet-stream") : HttpResponse.notFound()
     )
     const failure: string | null | undefined = server.start({ port: 0 })
     if (failure) throw new Error(`HttpServer start failed: ${failure}`)
@@ -108,10 +108,10 @@ export function createPageRecognizer({
     return session
   }
 
-  async function run(path: string, isCancelled: () => boolean): Promise<RecognizedPage | null> {
+  async function run(image: Data, isCancelled: () => boolean): Promise<RecognizedPage | null> {
     const { view } = session ?? (await open())
     if (isCancelled()) return null
-    activePath = path
+    activeImage = image
     let cancelSent: boolean = false
     const poll: number = setInterval(() => {
       if (cancelSent || !isCancelled()) return
@@ -123,16 +123,16 @@ export function createPageRecognizer({
       return JSON.parse(raw) as RecognizedPage | null
     } finally {
       clearInterval(poll)
-      activePath = null
+      activeImage = null
     }
   }
 
   return {
-    recognize(path: string, isCancelled: () => boolean = () => false): Promise<RecognizedPage | null> {
+    recognize(image: Data, isCancelled: () => boolean = () => false): Promise<RecognizedPage | null> {
       return enqueue(async () => {
         if (isCancelled()) return null
         try {
-          return await run(path, isCancelled)
+          return await run(image, isCancelled)
         } catch (error: unknown) {
           close()
           if (isPermanent(error)) throw error
@@ -140,7 +140,7 @@ export function createPageRecognizer({
           log("warning", "translate", "辨識出錯，重建引擎再試", error)
         }
         try {
-          return await run(path, isCancelled)
+          return await run(image, isCancelled)
         } catch (error: unknown) {
           close()
           throw error

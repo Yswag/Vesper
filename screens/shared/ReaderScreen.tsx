@@ -26,13 +26,14 @@ import {
 } from "scripting"
 
 import type { ChapterRef as LibraryChapterRef, ChapterSession, ReaderChapter } from "../../app/comic"
+import { createPageTranslations, type PageTranslations } from "../../app/pageTranslation"
 import { comicLibrary } from "../../app/services"
 import { useSubscription } from "../../app/useSubscription"
 import { describeError } from "../../engine/errors"
 import { log } from "../../engine/log"
 import { buildChainedSlots, chainSlotId, isWideAspect, rightHalfFirst, type ChainedChapter } from "../../engine/pageslots"
 import { hasPro } from "../../engine/pro"
-import { subscribe as subscribeLocale, t } from "../../i18n"
+import { getLocale, subscribe as subscribeLocale, t } from "../../i18n"
 import { ChapterImage } from "../../components/ChapterImage"
 import { createPageSignal, usePageSignal, type PageSignal } from "../../components/pageSignal"
 import { ChapterDrawer } from "../../components/ChapterDrawer"
@@ -166,6 +167,7 @@ export function ReaderStatusOverlay({
 
 function ReaderPageTracker({
   leadingPage,
+  translations,
   session,
   pageCount,
   ready,
@@ -177,6 +179,7 @@ function ReaderPageTracker({
   safeAreaInsets,
 }: {
   leadingPage: PageSignal
+  translations: PageTranslations
   session: ChapterSession | undefined
   pageCount: number
   ready: boolean
@@ -202,6 +205,10 @@ function ReaderPageTracker({
     if (!session || pageCount === 0) return
     session.warm(page)
   }, [session, page, pageCount])
+
+  useEffect(() => {
+    translations.focus(session, page)
+  }, [translations, session, page])
 
   const prefetchedEpId = useRef<string | null>(null)
   useEffect(() => {
@@ -422,6 +429,12 @@ function ReaderContent({
   const [initialSettings] = useState(() => resolveReaderSettings(scope, viewer))
   const [settings, setSettings] = useState<ReaderSettings>(initialSettings.settings)
   const [canUpscale] = useState(() => hasPro())
+  const [translationHost] = useState(() => new Translation())
+  const [translations] = useState(() =>
+    createPageTranslations({ scope, backend: { kind: "system", host: translationHost } })
+  )
+  const locale = getLocale()
+  useEffect(() => translations.refresh(), [locale])
   const [perComic, setPerComic] = useState(initialSettings.perComic)
   const settingsRef = useRef(settings)
   settingsRef.current = settings
@@ -606,6 +619,7 @@ function ReaderContent({
 
   useEffect(() => {
     return () => {
+      translations.dispose()
       disposeUpscaleEngine()
       comicLibrary().releasePrefetched()
       notifyLibrary()
@@ -1068,6 +1082,7 @@ function ReaderContent({
                       index={slot.page}
                       half={slot.half}
                       size={{ width: pageSize.width, height: pageSize.height, zoom: MAX_ZOOM }}
+                      translations={translations}
                     />
                   </ZoomableView>
                 </ZStack>
@@ -1083,6 +1098,7 @@ function ReaderContent({
                       session={session}
                       index={i}
                       size={{ height: pageSize.height }}
+                      translations={translations}
                     />
                   </HStack>
                 )
@@ -1094,6 +1110,7 @@ function ReaderContent({
                     session={session}
                     index={i}
                     size={{ width: pageSize.width }}
+                    translations={translations}
                   />
                 </VStack>
               )
@@ -1116,6 +1133,7 @@ function ReaderContent({
                       session={item.session}
                       index={i}
                       size={{ height: pageSize.height }}
+                      translations={translations}
                     />
                   </HStack>
                 )
@@ -1127,6 +1145,7 @@ function ReaderContent({
                     session={item.session}
                     index={i}
                     size={{ width: pageSize.width }}
+                    translations={translations}
                   />
                 </VStack>
               )
@@ -1207,6 +1226,7 @@ function ReaderContent({
       ignoresSafeArea={true}
       environments={{ colorScheme: "dark" }}
       background={fill.canvas}
+      translationHost={translationHost}
       sheet={{
         isPresented: showChapterSheet,
         onChanged: setShowChapterSheet,
@@ -1422,6 +1442,7 @@ function ReaderContent({
         {}
         <ReaderPageTracker
           leadingPage={leadingPage}
+          translations={translations}
           session={focusSession}
           pageCount={focusPageCount}
           ready={focusEntry ? true : sessionEpId.current === currentEpId}
@@ -1451,6 +1472,7 @@ function ReaderContent({
           onUpdateSettings={updateSettings}
           perComic={perComic}
           onTogglePerComic={togglePerComic}
+          translations={translations}
           onDismiss={dismiss}
           onOpenChapterSheet={() => setShowChapterSheet(true)}
           onToggleHUD={toggleHUD}

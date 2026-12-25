@@ -16,6 +16,7 @@ export interface RecognizedRegion {
 export interface RecognizedLine {
   box: Box
   text: string
+  background: string
 }
 
 export interface RecognizedPage {
@@ -30,6 +31,7 @@ export interface SpeechBlock {
   text: string
   vertical: boolean
   box: Box
+  background: string
 }
 
 const KIND_PRIORITY: Record<RegionKind, number> = { bubble: 0, text: 1, free: 2 }
@@ -37,6 +39,7 @@ const DUPLICATE_OVERLAP = 0.7
 const RUBY_RATIO = 0.6
 const BUBBLE_INSET = 0.78
 const TEXT_PADDING = 6
+const BUBBLE_BACKGROUND = "#ffffff"
 export const MIN_FONT = 6
 export const MAX_FONT = 22
 const READABLE = /[\p{L}\p{N}]/u
@@ -143,6 +146,10 @@ function readingOrder(lines: RecognizedLine[]): RecognizedLine[] {
     .flatMap(row => row.sort((a, b) => a.box.x - b.box.x))
 }
 
+function largest(lines: RecognizedLine[]): RecognizedLine {
+  return lines.reduce((best, line) => (area(line.box) > area(best.box) ? line : best))
+}
+
 export function speechBlocks(page: RecognizedPage): SpeechBlock[] {
   const containers: RecognizedRegion[] = containersOf(page.regions)
   const groups: Map<number, RecognizedLine[]> = new Map()
@@ -167,6 +174,7 @@ export function speechBlocks(page: RecognizedPage): SpeechBlock[] {
       id: String(owner),
       text,
       vertical: isVertical(lines),
+      background: free ? largest(lines).background : BUBBLE_BACKGROUND,
       box: {
         x: box.x / page.width,
         y: box.y / page.height,

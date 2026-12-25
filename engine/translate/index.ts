@@ -1,8 +1,10 @@
-import type { PagePipeline, TranslatedBlock, TranslateRequest } from "./pipeline"
+import type { PagePipeline, TranslatedPage, TranslateRequest } from "./pipeline"
 
 export { ModelsMissingError, translateModels } from "./models"
-export type { ModelState } from "./models"
-export type { TranslatedBlock, TranslateRequest } from "./pipeline"
+export type { MeasureText } from "./horizontal"
+export type { ModelState, ModelStore } from "./models"
+export type { TranslatedPage, TranslateRequest } from "./pipeline"
+export type { BlockPlacement, PlacementFrame, TranslatedBlock } from "./placement"
 export type { PageKey } from "./store"
 export type { AiModel, TranslationBackend } from "./translators"
 
@@ -19,7 +21,7 @@ function loadPipeline(): Promise<PagePipeline> {
   return loading
 }
 
-export async function translatePage(request: TranslateRequest): Promise<TranslatedBlock[] | null> {
+export async function translatePage(request: TranslateRequest): Promise<TranslatedPage | null> {
   const pipeline: PagePipeline = await loadPipeline()
   return pipeline.translatePage(request)
 }

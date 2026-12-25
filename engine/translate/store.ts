@@ -29,7 +29,7 @@ export interface ResultStoreOptions {
   maxBytes?: number
 }
 
-const RECOGNIZER_VERSION = 1
+const RECOGNIZER_VERSION = 2
 const MAX_BYTES: number = 20 * 1024 * 1024
 const TRIM_RATIO = 0.8
 

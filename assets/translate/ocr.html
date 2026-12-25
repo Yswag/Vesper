@@ -19,6 +19,8 @@ const DARK_BACKGROUND = 110;
 const DARK_INK = 110;
 const LIGHT_INK = 150;
 const CELL_PADDING = 3;
+const BORDER_GAP = 2;
+const MAX_PAGE_RATIO = 2.2;
 const MEAN = [0.406, 0.456, 0.485];
 const STD = [0.225, 0.224, 0.229];
 
@@ -240,6 +242,27 @@ async function readLine(page, box) {
   return (await readUprightDigits(page, box)) ?? text;
 }
 
+function borderColor(page, box) {
+  const left = Math.max(0, Math.floor(box.x) - BORDER_GAP), top = Math.max(0, Math.floor(box.y) - BORDER_GAP);
+  const right = Math.min(page.width - 1, Math.ceil(box.x + box.width) + BORDER_GAP);
+  const bottom = Math.min(page.height - 1, Math.ceil(box.y + box.height) + BORDER_GAP);
+  const context = page.getContext("2d");
+  const width = right - left + 1, height = bottom - top + 1;
+  const edges = [
+    context.getImageData(left, top, width, 1).data,
+    context.getImageData(left, bottom, width, 1).data,
+    context.getImageData(left, top, 1, height).data,
+    context.getImageData(right, top, 1, height).data,
+  ];
+  const channel = offset => {
+    const values = [];
+    for (const edge of edges) for (let i = offset; i < edge.length; i += 4) values.push(edge[i]);
+    values.sort((a, b) => a - b);
+    return values[values.length >> 1].toString(16).padStart(2, "0");
+  };
+  return "#" + channel(0) + channel(1) + channel(2);
+}
+
 function holdsCenter(outer, inner) {
   const x = inner.x + inner.width / 2, y = inner.y + inner.height / 2;
   return x >= outer.x && x <= outer.x + outer.width && y >= outer.y && y <= outer.y + outer.height;
@@ -254,15 +277,18 @@ window.recognizePage = async url => {
   page.getContext("2d").drawImage(image, 0, 0);
   image.src = "";
   try {
-    const regions = await findRegions(page);
     const lines = [];
+    if (page.height / page.width >= MAX_PAGE_RATIO) {
+      return JSON.stringify({ width: page.width, height: page.height, regions: [], lines });
+    }
+    const regions = await findRegions(page);
     if (regions.length) {
       for (const box of await findLines(page)) {
         if (!regions.some(region => holdsCenter(region.box, box))) continue;
         await yieldToHost();
         if (window.cancelRun) return "null";
         const text = await readLine(page, box);
-        if (text) lines.push({ box, text });
+        if (text) lines.push({ box, text, background: borderColor(page, box) });
       }
     }
     return JSON.stringify({ width: page.width, height: page.height, regions, lines });

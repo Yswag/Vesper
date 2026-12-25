@@ -3,7 +3,6 @@ import {
   HStack,
   Image,
   Slider,
-  Spacer,
   Text,
   VStack,
   ZStack,
@@ -15,10 +14,12 @@ import {
 
 type Observable<T> = ReturnType<typeof useObservable<T>>
 
+import type { PageTranslations } from "../app/pageTranslation"
 import { t } from "../i18n"
 import { glass } from "../design/glass"
 import { usePageSignal, type PageSignal } from "./pageSignal"
 import { ReaderSettingsSheet } from "./ReaderSettingsSheet"
+import { ReaderTranslateButton } from "./ReaderTranslateButton"
 import { capsule, fill, radius, rect, toneText } from "../design/tokens"
 import type { ReaderSettings } from "../library/readerSettings"
 
@@ -142,6 +143,7 @@ export interface ReaderHUDProps {
   canUpscale: boolean
   perComic: boolean
   onTogglePerComic: (on: boolean) => void
+  translations: PageTranslations
   onDismiss: () => void
   onOpenChapterSheet: () => void
   onToggleHUD: () => void
@@ -167,6 +169,7 @@ export function ReaderHUD({
   canUpscale,
   perComic,
   onTogglePerComic,
+  translations,
   onDismiss,
   onOpenChapterSheet,
   onToggleHUD,
@@ -241,9 +244,12 @@ export function ReaderHUD({
             }}
             frame={{ maxWidth: "infinity" }}
           >
-            <ZStack alignment="center" frame={{ maxWidth: "infinity" }}>
-              {}
-              <VStack alignment="center" spacing={2} padding={{ horizontal: 96 }}>
+            <HStack spacing={4} alignment="center" frame={{ maxWidth: "infinity" }}>
+              <Button action={onDismiss} buttonStyle="plain" accessibilityLabel={t("reader.backToDetails")}>
+                <Image systemName="chevron.left" font="body" frame={{ width: 44, height: 44 }} foregroundStyle="label" />
+              </Button>
+
+              <VStack alignment="center" spacing={2} frame={{ maxWidth: "infinity" }}>
                 <Text font="headline" fontWeight="bold" foregroundStyle="label" lineLimit={1}>
                   {comicTitle}
                 </Text>
@@ -252,58 +258,51 @@ export function ReaderHUD({
                 </Text>
               </VStack>
 
-              {}
-              <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-                <Button action={onDismiss} buttonStyle="plain" accessibilityLabel={t("reader.backToDetails")}>
-                  <Image systemName="chevron.left" font="body" frame={{ width: 44, height: 44 }} foregroundStyle="label" />
+              <HStack spacing={0} alignment="center">
+                <ReaderTranslateButton translations={translations} />
+
+                <Button
+                  buttonStyle="plain"
+                  accessibilityLabel={t("reader.chaptersTitle")}
+                  action={onOpenChapterSheet}
+                >
+                  <Image
+                    frame={{ width: 44, height: 44 }}
+                    systemName="list.bullet"
+                    font="subheadline"
+                    fontWeight="medium"
+                    foregroundStyle="label"
+                  />
                 </Button>
 
-                <Spacer />
-
-                <HStack spacing={4} alignment="center">
-                  <Button
-                    buttonStyle="plain"
-                    accessibilityLabel={t("reader.chaptersTitle")}
-                    action={onOpenChapterSheet}
-                  >
-                    <Image
-                      frame={{ width: 44, height: 44 }}
-                      systemName="list.bullet"
-                      font="subheadline"
-                      fontWeight="medium"
-                      foregroundStyle="label"
-                    />
-                  </Button>
-
-                  <Button
-                    buttonStyle="plain"
-                    accessibilityLabel={t("reader.readingSettings")}
-                    action={() => setShowSettings(true)}
-                    sheet={{
-                      isPresented: showSettings,
-                      onChanged: setShowSettings,
-                      content: (
-                        <ReaderSettingsSheet
-                          settings={settings}
-                          onUpdateSettings={onUpdateSettings}
-                          canUpscale={canUpscale}
-                          perComic={perComic}
-                          onTogglePerComic={onTogglePerComic}
-                        />
-                      ),
-                    }}
-                  >
-                    <Image
-                      frame={{ width: 44, height: 44 }}
-                      systemName="gearshape"
-                      font="subheadline"
-                      fontWeight="medium"
-                      foregroundStyle="label"
-                    />
-                  </Button>
-                </HStack>
+                <Button
+                  buttonStyle="plain"
+                  accessibilityLabel={t("reader.readingSettings")}
+                  action={() => setShowSettings(true)}
+                  sheet={{
+                    isPresented: showSettings,
+                    onChanged: setShowSettings,
+                    content: (
+                      <ReaderSettingsSheet
+                        settings={settings}
+                        onUpdateSettings={onUpdateSettings}
+                        canUpscale={canUpscale}
+                        perComic={perComic}
+                        onTogglePerComic={onTogglePerComic}
+                      />
+                    ),
+                  }}
+                >
+                  <Image
+                    frame={{ width: 44, height: 44 }}
+                    systemName="gearshape"
+                    font="subheadline"
+                    fontWeight="medium"
+                    foregroundStyle="label"
+                  />
+                </Button>
               </HStack>
-            </ZStack>
+            </HStack>
           </VStack>
         </VStack>
       </VStack>

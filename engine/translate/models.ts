@@ -18,6 +18,7 @@ export type ModelState =
   | { kind: "failed"; message: string }
 
 export interface ModelStore {
+  readonly totalBytes: number
   state(): ModelState
   subscribe(listener: () => void): () => void
   download(): Promise<boolean>
@@ -185,6 +186,7 @@ export function createModelStore(options: ModelStoreOptions): ModelStore {
   }
 
   return {
+    totalBytes: total,
     state(): ModelState {
       if (progress) return { kind: "downloading", bytes: progress.bytes, total }
       if (files.every(isPresent)) return { kind: "ready" }

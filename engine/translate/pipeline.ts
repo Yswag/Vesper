@@ -1,24 +1,29 @@
 import type { LocaleId } from "../../i18n"
+import { log } from "../log"
+import type { MeasureText } from "./horizontal"
 import { speechBlocks, type RecognizedPage, type SpeechBlock } from "./layout"
 import { translateModels } from "./models"
+import { placeBlocks, type BlockPlacement, type PlacementFrame, type TranslatedBlock } from "./placement"
 import { createPageRecognizer, type PageRecognizer } from "./recognizer"
 import { createResultStore, translationKey, type PageKey, type ResultStore, type StoredTranslation } from "./store"
 import { createTranslator, type PageTranslator, type TranslationBackend } from "./translators"
 
-export interface TranslatedBlock extends SpeechBlock {
-  translated: string
+export interface TranslatedPage {
+  target: LocaleId
+  blocks: TranslatedBlock[]
+  place(frame: PlacementFrame, measure?: MeasureText): BlockPlacement[]
 }
 
 export interface TranslateRequest {
   page: PageKey
-  path: string
+  loadImage: () => Promise<Data>
   target: LocaleId
   backend: TranslationBackend
   isCancelled?: () => boolean
 }
 
 export interface PagePipeline {
-  translatePage(request: TranslateRequest): Promise<TranslatedBlock[] | null>
+  translatePage(request: TranslateRequest): Promise<TranslatedPage | null>
   dispose(): Promise<void>
 }
 
@@ -26,6 +31,10 @@ export interface PagePipelineOptions {
   recognizer?: PageRecognizer
   store?: ResultStore
   translatorOf?: (backend: TranslationBackend) => PageTranslator
+}
+
+function translatedPage(blocks: TranslatedBlock[], target: LocaleId): TranslatedPage {
+  return { target, blocks, place: (frame, measure) => placeBlocks(blocks, frame, target, measure) }
 }
 
 function matches(stored: StoredTranslation, source: string[]): boolean {
@@ -40,12 +49,14 @@ export function createPagePipeline({
   const translating: Map<string, Promise<string[]>> = new Map()
   let recognizing: Promise<unknown> = Promise.resolve()
 
-  function recognize({ page, path, isCancelled }: TranslateRequest): Promise<RecognizedPage | null> {
+  function recognize({ page, loadImage, isCancelled }: TranslateRequest): Promise<RecognizedPage | null> {
     const task: Promise<RecognizedPage | null> = recognizing.then(async () => {
       if (isCancelled?.()) return null
       const stored: RecognizedPage | null = await store.recognition(page)
       if (stored) return stored
-      const result: RecognizedPage | null = await recognizer.recognize(path, isCancelled)
+      const started: number = Date.now()
+      const result: RecognizedPage | null = await recognizer.recognize(await loadImage(), isCancelled)
+      log("debug", "translate", `辨識 ${Date.now() - started}ms`)
       if (result) await store.saveRecognition(page, result)
       return result
     })
@@ -62,7 +73,9 @@ export function createPagePipeline({
     const pending: Promise<string[]> | undefined = translating.get(key)
     if (pending) return pending
     const task: Promise<string[]> = (async () => {
+      const started: number = Date.now()
       const texts: string[] = await translator.translate(source, target)
+      log("debug", "translate", `翻譯 ${source.length} 句 ${Date.now() - started}ms`)
       if (texts.length !== source.length) throw new Error("譯文數量與原文不符")
       await store.saveTranslation(page, translator.id, target, { source, texts })
       return texts
@@ -72,14 +85,14 @@ export function createPagePipeline({
   }
 
   return {
-    async translatePage(request: TranslateRequest): Promise<TranslatedBlock[] | null> {
+    async translatePage(request: TranslateRequest): Promise<TranslatedPage | null> {
       const recognized: RecognizedPage | null = await recognize(request)
       if (!recognized || request.isCancelled?.()) return null
       const blocks: SpeechBlock[] = speechBlocks(recognized)
-      if (!blocks.length) return []
+      if (!blocks.length) return translatedPage([], request.target)
       const texts: string[] = await translate(request, blocks.map(block => block.text))
       if (request.isCancelled?.()) return null
-      return blocks.map((block, at) => ({ ...block, translated: texts[at] }))
+      return translatedPage(blocks.map((block, at) => ({ ...block, translated: texts[at] })), request.target)
     },
     dispose: () => recognizer.dispose(),
   }

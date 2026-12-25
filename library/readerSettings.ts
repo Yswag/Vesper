@@ -36,8 +36,14 @@ const DEFAULT: ReaderSettings = {
 const KEY = "venera:readerSettings"
 const PER_COMIC_PREFIX = `${KEY}:comic:`
 
+const TRANSLATE_PREFIX = "vesper:readerTranslate:comic:"
+
+function scopeId(scope: ReaderScope): string {
+  return `${encodeURIComponent(scope.sourceKey)}:${encodeURIComponent(scope.comicId)}`
+}
+
 function perComicKey(scope: ReaderScope): string {
-  return `${PER_COMIC_PREFIX}${encodeURIComponent(scope.sourceKey)}:${encodeURIComponent(scope.comicId)}`
+  return `${PER_COMIC_PREFIX}${scopeId(scope)}`
 }
 
 function readSettings(raw: unknown): ReaderSettings | null {
@@ -127,6 +133,16 @@ export function savePerComicSettings(scope: ReaderScope, settings: ReaderSetting
 export function clearPerComicSettings(scope: ReaderScope): void {
   const key = perComicKey(scope)
   if (kv.contains(key)) kv.remove(key)
+}
+
+export function isTranslateEnabled(scope: ReaderScope): boolean {
+  return kv.get(`${TRANSLATE_PREFIX}${scopeId(scope)}`) === true
+}
+
+export function setTranslateEnabled(scope: ReaderScope, enabled: boolean): void {
+  const key: string = `${TRANSLATE_PREFIX}${scopeId(scope)}`
+  if (enabled) kv.set(key, true)
+  else if (kv.contains(key)) kv.remove(key)
 }
 
 const PREFETCH_KEY = "venera:readerPrefetch"
