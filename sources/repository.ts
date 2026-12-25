@@ -1,5 +1,5 @@
 import { createEmitter } from "../engine/emitter"
-import { appDataRoot, ensureDir, hasFileAccess, join, readText, writeText } from "../engine/fs"
+import { appDataRoot, hasFileAccess, join, jsonFile } from "../engine/fs"
 import { kv } from "../engine/storage"
 
 import type { CatalogEntry } from "./catalog"
@@ -64,36 +64,29 @@ export function kindOf(repository: StoredRepository): RepositoryKind {
 }
 
 
-let parsedCache: { raw: string; list: StoredRepository[] } | null = null
+const repositoryFile = jsonFile<RepositoryFile>({
+  path: indexPath,
+  isValid: (value): value is RepositoryFile => Array.isArray((value as RepositoryFile | null)?.repositories),
+  indent: 2,
+})
 
-function readAll(): StoredRepository[] {
+function readAll(): { list: StoredRepository[]; error?: string } {
   if (!hasFileAccess()) {
     const raw = kv.get(KV_KEY)
-    return Array.isArray(raw) ? raw.filter(isValid) : []
+    return { list: Array.isArray(raw) ? raw.filter(isValid) : [] }
   }
-  const raw = readText(indexPath())
-  if (raw == null) return []
-  if (parsedCache !== null && parsedCache.raw === raw) return parsedCache.list
-  try {
-    const parsed = JSON.parse(raw) as RepositoryFile
-    const list = Array.isArray(parsed?.repositories) ? parsed.repositories.filter(isValid) : []
-    parsedCache = { raw, list }
-    return list
-  } catch {
-    return []
-  }
+  const disk = repositoryFile.read()
+  if (disk.state === "ok") return { list: disk.value.repositories.filter(isValid) }
+  return { list: [], error: disk.state === "unreadable" ? disk.message : undefined }
 }
 
-function writeAll(list: StoredRepository[]) {
+function writeAll(list: StoredRepository[]): string | undefined {
   if (hasFileAccess()) {
-    ensureDir(storeDir())
-    const payload: RepositoryFile = { version: INDEX_VERSION, repositories: list }
-    const raw = JSON.stringify(payload, null, 2)
-    writeText(indexPath(), raw)
-    parsedCache = { raw, list }
-  } else {
-    kv.set(KV_KEY, list)
+    const result = repositoryFile.write({ version: INDEX_VERSION, repositories: list })
+    return result.ok ? undefined : result.message
   }
+  kv.set(KV_KEY, list)
+  return undefined
 }
 
 
@@ -103,25 +96,28 @@ export const subscribeRepositories = bus.subscribe
 
 
 export function listRepositories(): StoredRepository[] {
-  return readAll()
+  return readAll().list
 }
 
 export function getRepository(url: string): StoredRepository | undefined {
-  return readAll().find(entry => entry.url === url)
+  return readAll().list.find(entry => entry.url === url)
 }
 
 export function saveRepository(repository: StoredRepository) {
-  const list = readAll()
+  const { list, error } = readAll()
+  if (error !== undefined) throw new Error(error)
   const index = list.findIndex(entry => entry.url === repository.url)
   if (index >= 0) list[index] = repository
   else list.push(repository)
-  writeAll(list)
+  const failure = writeAll(list)
+  if (failure !== undefined) throw new Error(failure)
   bus.emit()
 }
 
 export function removeRepository(url: string) {
-  writeAll(readAll().filter(entry => entry.url !== url))
-  bus.emit()
+  const { list, error } = readAll()
+  if (error !== undefined) return
+  if (writeAll(list.filter(entry => entry.url !== url)) === undefined) bus.emit()
 }
 
 export function repositoryNameFor(url: string): string {

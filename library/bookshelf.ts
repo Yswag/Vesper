@@ -1,5 +1,5 @@
 import { createEmitter } from "../engine/emitter"
-import { appDataRoot, join, readText, writeText } from "../engine/fs"
+import { appDataRoot, fileAccess, join, jsonFile } from "../engine/fs"
 import { kv } from "../engine/storage"
 import type { ComicStatus } from "../sources/operations"
 
@@ -61,12 +61,15 @@ interface Library {
 
 const VERSION = 1
 
-function normalize(raw: unknown): Library {
-  const parsed = (raw && typeof raw === "object" ? raw : {}) as Partial<Library>
+function isLibraryShape(value: unknown): value is Partial<Library> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value)
+}
+
+function normalize(parsed: Partial<Library>): Library {
   return {
     version: parsed.version ?? VERSION,
-    favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
-    progress: parsed.progress && typeof parsed.progress === "object" ? parsed.progress : {},
+    favorites: Array.isArray(parsed.favorites) ? [...parsed.favorites] : [],
+    progress: parsed.progress && typeof parsed.progress === "object" ? { ...parsed.progress } : {},
     updates: cleanUpdates(parsed.updates),
     activity: cleanActivity(parsed.activity),
   }
@@ -76,6 +79,7 @@ const KV_KEY = "venera:library"
 const FLUSH_DELAY = 500
 
 let cache: Library | null = null
+let diskUnread = false
 let timer: ReturnType<typeof setTimeout> | null = null
 
 let revision = 0
@@ -94,30 +98,26 @@ function libraryPath(): string {
   return join(appDataRoot(), "library.json")
 }
 
+const libraryFile = jsonFile<Partial<Library>>({ path: libraryPath, isValid: isLibraryShape })
+
 function load(): Library {
   if (cache) return cache
-
-  const raw = readText(libraryPath()) ?? stringifyKv()
-  if (raw) {
-    try {
-      cache = normalize(JSON.parse(raw))
-      return cache
-    } catch {
-    }
-  }
-  cache = { version: VERSION, favorites: [], progress: {}, updates: {}, activity: {} }
+  const disk = libraryFile.read()
+  diskUnread = disk.state === "unreadable" && fileAccess() !== false
+  if (disk.state === "ok") cache = normalize(disk.value)
+  else if (disk.state === "damaged") cache = normalize({})
+  else cache = readKv()
   return cache
 }
 
 export function reloadLibraryFromDisk(): void {
-  const raw = readText(libraryPath())
-  if (!raw) return
-  try {
-    cache = normalize(JSON.parse(raw))
-    revision++
-    bus.emitDebounced()
-  } catch {
-  }
+  const disk = libraryFile.read()
+  if (disk.state === "ok") cache = normalize(disk.value)
+  else if (diskUnread && disk.state !== "unreadable") cache = null
+  else return
+  diskUnread = false
+  revision++
+  bus.emitDebounced()
 }
 
 function schedule() {
@@ -134,13 +134,24 @@ export function flushLibrary(): void {
     clearTimeout(timer)
     timer = null
   }
-  const payload = JSON.stringify(cache)
-  if (!writeText(libraryPath(), payload)) kv.set(KV_KEY, payload)
+  if (diskUnread) {
+    reloadLibraryFromDisk()
+    return
+  }
+  const result = libraryFile.write(cache)
+  if (result.ok) return
+  if (result.reason === "failed" || fileAccess() === false) kv.set(KV_KEY, JSON.stringify(cache))
 }
 
-function stringifyKv(): string | null {
-  const raw = kv.get(KV_KEY)
-  return typeof raw === "string" ? raw : null
+function readKv(): Library {
+  const raw: unknown = kv.get(KV_KEY)
+  if (typeof raw !== "string") return normalize({})
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return normalize(isLibraryShape(parsed) ? parsed : {})
+  } catch {
+    return normalize({})
+  }
 }
 
 type NotifyMode = "now" | "debounced" | "none"

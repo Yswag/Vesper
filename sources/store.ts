@@ -1,4 +1,14 @@
-import { appDataRoot, ensureDir, exists, fileAccess, hasFileAccess, join, readText, remove, writeText } from "../engine/fs"
+import {
+  appDataRoot,
+  fileAccess,
+  hasFileAccess,
+  join,
+  jsonFile,
+  readText,
+  remove,
+  writeText,
+  type JsonWrite,
+} from "../engine/fs"
 import { kv } from "../engine/storage"
 
 const KV_META_KEY = "venera:sourceMeta"
@@ -46,31 +56,36 @@ function safeFileName(key: string): string {
 }
 
 
-function readIndex(): StoredSource[] {
-  const raw = readText(indexPath())
-  if (raw == null) return []
-  try {
-    const parsed = JSON.parse(raw) as SourceIndex
-    if (!Array.isArray(parsed?.sources)) return []
-    return parsed.sources.filter(entry => entry && typeof entry.key === "string")
-  } catch {
-    return []
+const indexFile = jsonFile<SourceIndex>({
+  path: indexPath,
+  isValid: (value): value is SourceIndex => Array.isArray((value as SourceIndex | null)?.sources),
+  indent: 2,
+})
+
+function readIndex(): { list: StoredSource[]; error?: string } {
+  const disk = indexFile.read()
+  switch (disk.state) {
+    case "ok":
+      return { list: disk.value.sources.filter(entry => entry && typeof entry.key === "string") }
+    case "missing":
+      return { list: migrateFromKv() }
+    case "damaged":
+      return { list: [] }
+    case "unreadable":
+      return { list: [], error: disk.message }
   }
 }
 
-function writeIndex(list: StoredSource[]) {
-  const payload: SourceIndex = { version: INDEX_VERSION, sources: list }
-  writeText(indexPath(), JSON.stringify(payload, null, 2))
+function writeIndex(list: StoredSource[]): JsonWrite {
+  return indexFile.write({ version: INDEX_VERSION, sources: list })
 }
 
-function migrateFromKvIfNeeded() {
-  if (exists(indexPath())) return
+function migrateFromKv(): StoredSource[] {
   const legacy = kv.get(KV_META_KEY)
   if (!Array.isArray(legacy) || legacy.length === 0) {
     writeIndex([])
-    return
+    return []
   }
-  ensureDir(sourcesDir())
   const list: StoredSource[] = []
   for (const entry of legacy as Array<Omit<StoredSource, "enabled">>) {
     const code = kv.get(KV_CODE_PREFIX + entry.key)
@@ -78,6 +93,7 @@ function migrateFromKvIfNeeded() {
     list.push({ ...entry, enabled: kv.get(KV_ENABLED_PREFIX + entry.key) !== false })
   }
   writeIndex(list)
+  return list
 }
 
 
@@ -109,9 +125,7 @@ export function storageMode(): "files" | "kv" | "unknown" {
 
 
 export function listSources(): StoredSource[] {
-  if (!useFiles()) return kvReadIndex()
-  migrateFromKvIfNeeded()
-  return readIndex()
+  return useFiles() ? readIndex().list : kvReadIndex()
 }
 
 export function getSource(key: string): StoredSource | undefined {
@@ -135,7 +149,8 @@ export function saveSource(
   code: string
 ): StoredSource {
   const now = Date.now()
-  const list = listSources()
+  const { list, error } = useFiles() ? readIndex() : { list: kvReadIndex(), error: undefined }
+  if (error !== undefined) throw new Error(error)
   const index = list.findIndex(entry => entry.key === meta.key)
   const next: StoredSource = {
     ...meta,
@@ -148,9 +163,9 @@ export function saveSource(
   else list.push(next)
 
   if (useFiles()) {
-    ensureDir(sourcesDir())
-    writeText(codePath(meta.key), code)
-    writeIndex(list)
+    if (!writeText(codePath(meta.key), code)) throw new Error(`${meta.key}.js`)
+    const result = writeIndex(list)
+    if (!result.ok) throw new Error(result.message)
   } else {
     kv.set(KV_CODE_PREFIX + meta.key, code)
     kvWriteIndex(list)
@@ -159,10 +174,11 @@ export function saveSource(
 }
 
 export function removeSource(key: string) {
-  const list = listSources().filter(entry => entry.key !== key)
+  const installed = listSources()
+  const list = installed.filter(entry => entry.key !== key)
   if (useFiles()) {
-    remove(codePath(key))
-    writeIndex(list)
+    if (list.length === installed.length) return
+    if (writeIndex(list).ok) remove(codePath(key))
   } else {
     kv.remove(KV_CODE_PREFIX + key)
     kvWriteIndex(list)
@@ -173,9 +189,10 @@ export function isEnabled(key: string): boolean {
   return getSource(key)?.enabled !== false
 }
 
-function writeIndexOrKv(list: StoredSource[]) {
-  if (useFiles()) writeIndex(list)
-  else kvWriteIndex(list)
+function writeIndexOrKv(list: StoredSource[]): boolean {
+  if (useFiles()) return writeIndex(list).ok
+  kvWriteIndex(list)
+  return true
 }
 
 export function setAccount(key: string, account: { loggedIn: boolean; accountName?: string }) {
@@ -222,8 +239,7 @@ export function reorderSources(keys: string[]): boolean {
   }
   if (ordered.length !== list.length) return false
   if (!ordered.some((entry, index) => entry.key !== list[index].key)) return false
-  writeIndexOrKv(ordered)
-  return true
+  return writeIndexOrKv(ordered)
 }
 
 export function conflictingKeys(keys: string[]): string[] {
