@@ -2,6 +2,7 @@ import { Script } from "scripting"
 
 import { join } from "../fs"
 import { log } from "../log"
+import { ortRuntimeFiles } from "../ortRuntime"
 import { ProRequiredError, requirePro } from "../pro"
 import type { RecognizedPage } from "./layout"
 import { ModelsMissingError, type ModelRole, type ModelStore } from "./models"
@@ -32,14 +33,11 @@ const PAGE_ROUTE = "/page"
 const CANCEL_POLL_MS = 100
 
 function assetsOf(models: Record<ModelRole, string>): Asset[] {
-  const runtime: string = join(Script.directory, "assets/acnet")
   const own: string = join(Script.directory, "assets/translate")
   return [
     { route: "/", path: join(own, "ocr.html"), type: "text/html; charset=utf-8" },
     { route: "/dict.txt", path: join(own, "dict.txt"), type: "text/plain; charset=utf-8" },
-    { route: "/ort.min.js", path: join(runtime, "ort.min.js.gz"), type: "text/javascript", gzip: true },
-    { route: "/ort-wasm-simd-threaded.wasm", path: join(runtime, "ort-wasm-simd-threaded.wasm.gz"), type: "application/wasm", gzip: true },
-    { route: "/ort-wasm-simd.wasm", path: join(runtime, "ort-wasm-simd.wasm.gz"), type: "application/wasm", gzip: true },
+    ...ortRuntimeFiles().map((file): Asset => ({ ...file, gzip: true })),
     ...Object.entries(models).map(([role, path]): Asset => ({
       route: `/models/${role}`,
       path,
