@@ -111,12 +111,19 @@ interface View {
   choice: LanguageChoice
 }
 
+function sameView(a: View, b: View): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
 export function ReaderTranslateButton({ translations }: { translations: PageTranslations }) {
   const read = (): View => ({ status: translations.status(), choice: translations.language() })
   const [{ status, choice }, setView] = useState<View>(read)
   const control: TranslateEngineControl = useTranslateEngine()
   useEffect(() => {
-    const sync = (): void => setView(read())
+    const sync = (): void => {
+      const next: View = read()
+      setView(previous => (sameView(previous, next) ? previous : next))
+    }
     sync()
     return translations.subscribe(sync)
   }, [translations])

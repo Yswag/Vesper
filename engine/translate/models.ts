@@ -129,11 +129,16 @@ export function createModelStore(options: ModelStoreOptions): ModelStore {
   const { directory, baseURL, files, queueIdentifier } = options
   const changes: Emitter = createEmitter()
   const verified: Set<string> = new Set()
+  const present: Set<string> = new Set()
   let failure: { language: SourceLanguage; message: string } | null = null
   let active: DownloadJob | null = null
 
   const pathOf = (file: ModelFile): string => join(directory, file.name)
-  const isPresent = (file: ModelFile): boolean => sizeOf(pathOf(file)) === file.bytes
+  const isOnDisk = (file: ModelFile): boolean => sizeOf(pathOf(file)) === file.bytes
+  const isPresent = (file: ModelFile): boolean => {
+    if (!present.has(file.name) && isOnDisk(file)) present.add(file.name)
+    return present.has(file.name)
+  }
   const filesFor = (language: SourceLanguage): ModelFile[] =>
     files.filter(file => !file.languages || file.languages.includes(language))
   const missingFor = (language: SourceLanguage): ModelFile[] => filesFor(language).filter(file => !isPresent(file))
@@ -254,6 +259,7 @@ export function createModelStore(options: ModelStoreOptions): ModelStore {
       cancel()
       await active?.done
       verified.clear()
+      present.clear()
       failure = null
       remove(directory)
       changes.emit()
@@ -261,7 +267,7 @@ export function createModelStore(options: ModelStoreOptions): ModelStore {
     verifiedPaths(language: SourceLanguage): Record<ModelRole, string> {
       const needed: ModelFile[] = filesFor(language)
       const damaged: ModelFile[] = needed.filter(file => {
-        if (!isPresent(file)) return true
+        if (!isOnDisk(file)) return true
         if (verified.has(file.name)) return false
         if (digestOf(pathOf(file)) !== file.sha256) return true
         verified.add(file.name)
@@ -270,6 +276,7 @@ export function createModelStore(options: ModelStoreOptions): ModelStore {
       if (damaged.length) {
         for (const file of damaged) {
           verified.delete(file.name)
+          present.delete(file.name)
           remove(pathOf(file))
         }
         changes.emit()

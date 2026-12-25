@@ -7,9 +7,17 @@ import { ProRequiredError, requirePro } from "../pro"
 import type { SourceLanguage } from "./language"
 import type { RecognizedPage } from "./layout"
 import { ModelsMissingError, type ModelRole, type ModelStore } from "./models"
+import type { PageSegment } from "./segments"
+
+export interface RecognizeRequest {
+  image: Data
+  language: SourceLanguage
+  segment: PageSegment
+  isCancelled?: () => boolean
+}
 
 export interface PageRecognizer {
-  recognize(image: Data, language: SourceLanguage, isCancelled?: () => boolean): Promise<RecognizedPage | null>
+  recognize(request: RecognizeRequest): Promise<RecognizedPage | null>
   dispose(): Promise<void>
 }
 
@@ -111,8 +119,7 @@ export function createPageRecognizer({
   }
 
   async function run(
-    image: Data,
-    language: SourceLanguage,
+    { image, language, segment }: RecognizeRequest,
     isCancelled: () => boolean
   ): Promise<RecognizedPage | null> {
     if (session?.dictionary !== DICTIONARIES[language]) close()
@@ -127,7 +134,8 @@ export function createPageRecognizer({
     }, CANCEL_POLL_MS)
     try {
       const url: string = `${PAGE_ROUTE}?${++requestId}`
-      const raw: string = await view.evaluateJavaScript(`return window.recognizePage("${url}", ${language === "ja"})`)
+      const args: string = [JSON.stringify(url), language === "ja", segment.top, segment.bottom].join(", ")
+      const raw: string = await view.evaluateJavaScript(`return window.recognizePage(${args})`)
       return JSON.parse(raw) as RecognizedPage | null
     } finally {
       clearInterval(poll)
@@ -136,15 +144,12 @@ export function createPageRecognizer({
   }
 
   return {
-    recognize(
-      image: Data,
-      language: SourceLanguage,
-      isCancelled: () => boolean = () => false
-    ): Promise<RecognizedPage | null> {
+    recognize(request: RecognizeRequest): Promise<RecognizedPage | null> {
+      const isCancelled = (): boolean => request.isCancelled?.() ?? false
       return enqueue(async () => {
         if (isCancelled()) return null
         try {
-          return await run(image, language, isCancelled)
+          return await run(request, isCancelled)
         } catch (error: unknown) {
           close()
           if (isPermanent(error)) throw error
@@ -152,7 +157,7 @@ export function createPageRecognizer({
           log("warning", "translate", "辨識出錯，重建引擎再試", error)
         }
         try {
-          return await run(image, language, isCancelled)
+          return await run(request, isCancelled)
         } catch (error: unknown) {
           close()
           throw error

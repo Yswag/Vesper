@@ -6,11 +6,13 @@ import {
   AiTranslationError,
   disposeTranslateEngine,
   ModelsMissingError,
+  segmentPage,
   translateModels,
   translatePage,
   type AiModel,
   type ModelState,
   type ModelStore,
+  type PageSegment,
   type SourceLanguage,
   type TranslatedPage,
   type TranslateRequest,
@@ -42,13 +44,14 @@ export interface PageTranslations {
   status(): TranslationStatus
   language(): LanguageChoice
   chooseLanguage(language: SourceLanguage | null): void
-  pageOf(session: ChapterSession, index: number): TranslatedPage | null
+  pagesOf(session: ChapterSession, index: number): TranslatedPage[]
   subscribe(listener: () => void): () => void
   enable(): void
   disable(): void
   retry(): void
   cancelDownload(): void
-  focus(session: ChapterSession | undefined, index: number): void
+  focus(session: ChapterSession | undefined, index: number, continuous: boolean): void
+  setVisible(session: ChapterSession, index: number, segmentId: string, visible: boolean): void
   refresh(): void
   dispose(): void
 }
@@ -71,12 +74,32 @@ export interface PageTranslationsOptions {
 interface Target {
   session: ChapterSession
   index: number
+  segment: PageSegment | null
+}
+
+interface Focus {
+  session: ChapterSession
+  index: number
+  continuous: boolean
 }
 
 type Entry = { kind: "done"; page: TranslatedPage; fallbackIn: number | null } | { kind: "failed" }
 
 const MEMORY_HEADROOM_BYTES: number = 200 * 1024 * 1024
 const MEMORY_RETRY_MS = 3000
+const AHEAD_WIDTHS = 3
+const UNKNOWN_WIDTHS = 1.5
+
+function targetsOf(session: ChapterSession, index: number): Target[] {
+  if (index >= session.pageCount) return []
+  const aspect: number | null = session.aspectOf(index)
+  if (!aspect) return [{ session, index, segment: null }]
+  return segmentPage(aspect).map(segment => ({ session, index, segment }))
+}
+
+function isSame(a: Target, b: Target): boolean {
+  return a.session === b.session && a.index === b.index && a.segment?.id === b.segment?.id
+}
 
 export function createPageTranslations({
   scope,
@@ -99,7 +122,8 @@ export function createPageTranslations({
   let used: boolean = false
   let disposed: boolean = false
   let running: boolean = false
-  let wanted: Target[] = []
+  let focused: Focus | null = null
+  const visible: Map<ChapterSession, Set<string>> = new Map()
   let memoryTimer: number | null = null
   let attempt: number = 0
   let aiDown: boolean = false
@@ -109,10 +133,49 @@ export function createPageTranslations({
   const engineKey = (): string => JSON.stringify(aiModel())
   const language = (): SourceLanguage => chosen ?? automatic
   const modelState = (): ModelState => models.state(language())
-  const keyOf = (index: number): string => `${language()}|${target()}|${engineKey()}|${index}`
+  const keyOf = ({ index, segment }: Target): string =>
+    `${language()}|${target()}|${engineKey()}|${index}|${segment?.id ?? ""}`
 
-  function entryOf({ session, index }: Target): Entry | undefined {
-    const entry: Entry | undefined = entries.get(session)?.get(keyOf(index))
+  function visibleIn(session: ChapterSession, firstPage: number): Target[] {
+    const ids: Set<string> = visible.get(session) ?? new Set()
+    const pages: Set<number> = new Set([...ids].map(id => Number(id.split("|")[0])))
+    return [...pages]
+      .filter(page => page >= firstPage)
+      .sort((a, b) => a - b)
+      .flatMap(page => targetsOf(session, page))
+      .filter(item => item.segment && ids.has(`${item.index}|${item.segment.id}`))
+  }
+
+  function visibleTargets({ session, index }: Focus): Target[] {
+    const others: ChapterSession[] = [...visible.keys()].filter(other => other !== session)
+    return [...visibleIn(session, index), ...others.flatMap(other => visibleIn(other, 0))]
+  }
+
+  function wantedTargets(): Target[] {
+    if (!focused) return []
+    const { index, continuous } = focused
+    if (!continuous) return [...targetsOf(focused.session, index), ...targetsOf(focused.session, index + 1)]
+    const seen: Target[] = visibleTargets(focused)
+    const current: Target[] = seen.length ? seen : targetsOf(focused.session, index)
+    const last: Target | undefined = current[current.length - 1]
+    if (!last) return []
+    const { session } = last
+    const wanted: Target[] = [...current]
+    let ahead: number = 0
+    for (let page: number = last.index; page < session.pageCount && ahead < AHEAD_WIDTHS; page++) {
+      const items: Target[] = targetsOf(session, page)
+      const from: number = page === last.index ? items.findIndex(item => isSame(item, last)) + 1 : 0
+      for (const item of items.slice(from)) {
+        if (ahead >= AHEAD_WIDTHS) break
+        wanted.push(item)
+        ahead += item.segment?.widths ?? UNKNOWN_WIDTHS
+      }
+    }
+    return wanted
+  }
+
+  function entryOf(item: Target): Entry | undefined {
+    const entry: Entry | undefined = entries.get(item.session)?.get(keyOf(item))
     const stale: boolean = entry?.kind === "done" && entry.fallbackIn !== null && entry.fallbackIn !== attempt
     return stale ? undefined : entry
   }
@@ -135,10 +198,10 @@ export function createPageTranslations({
     if (abandonable?.isCancelled()) abandonable.abandon()
   }
 
-  function record({ session, index }: Target, entry: Entry): void {
-    const known: Map<string, Entry> = entries.get(session) ?? new Map()
-    known.set(keyOf(index), entry)
-    entries.set(session, known)
+  function record(item: Target, entry: Entry): void {
+    const known: Map<string, Entry> = entries.get(item.session) ?? new Map()
+    known.set(keyOf(item), entry)
+    entries.set(item.session, known)
     changes.emit()
   }
 
@@ -151,7 +214,7 @@ export function createPageTranslations({
 
   function nextTarget(): Target | null {
     if (disposed || !enabled || modelState().kind !== "ready") return null
-    const next: Target | undefined = wanted.find(item => !entryOf(item))
+    const next: Target | undefined = wantedTargets().find(item => !entryOf(item))
     if (!next) return null
     if (availableMemory() < MEMORY_HEADROOM_BYTES) {
       waitForMemory()
@@ -160,8 +223,18 @@ export function createPageTranslations({
     return next
   }
 
+  async function measure(item: Target): Promise<void> {
+    try {
+      await item.session.loadPage(item.index)
+    } catch (error: unknown) {
+      log("debug", "translate", `第 ${item.index + 1} 頁讀不到比例`, error)
+    }
+    if (!item.session.aspectOf(item.index)) record(item, { kind: "failed" })
+  }
+
   async function run(item: Target): Promise<void> {
-    const { session, index } = item
+    const { session, index, segment } = item
+    if (!segment) return measure(item)
     const from: SourceLanguage = language()
     const locale: LocaleId = target()
     const engine: string = engineKey()
@@ -174,13 +247,13 @@ export function createPageTranslations({
       target() !== locale ||
       engineKey() !== engine ||
       attempt !== startedIn ||
-      !wanted.some(other => other.session === session && other.index === index)
+      !wantedTargets().some(other => isSame(other, item))
     used = true
     const started: number = Date.now()
     const { sourceKey, comicId, epId } = session.ref
     const request = (backend: TranslationBackend): Promise<TranslatedPage | null> =>
       translate({
-        page: { sourceKey, comicId, epId, imageKey: session.imageKey(index), language: from },
+        page: { sourceKey, comicId, epId, imageKey: session.imageKey(index), language: from, segment },
         loadImage: async () => {
           const data: Data | null = Data.fromUint8Array(await session.pageImage(index))
           if (!data) throw new Error(`第 ${index + 1} 頁無法轉成 Data`)
@@ -214,7 +287,7 @@ export function createPageTranslations({
       const page: TranslatedPage | null =
         answer instanceof AiTranslationError ? await request({ kind: "system", host }) : answer
       if (!page || isCancelled()) return
-      log("debug", "translate", `第 ${index + 1} 頁譯好 ${page.blocks.length} 塊 ${Date.now() - started}ms`)
+      log("debug", "translate", `第 ${index + 1} 頁 ${segment.id} 譯好 ${page.blocks.length} 塊 ${Date.now() - started}ms`)
       const fellBack: boolean = failure !== null || (aiDown && aiModel() !== null)
       record(item, { kind: "done", page, fallbackIn: fellBack ? startedIn : null })
     } catch (error: unknown) {
@@ -261,6 +334,25 @@ export function createPageTranslations({
     void pump()
   }
 
+  function status(): TranslationStatus {
+    if (!enabled) return { kind: "off" }
+    const state: ModelState = modelState()
+    if (state.kind === "downloading") return { kind: "downloading", progress: state.bytes / state.total }
+    if (state.kind === "missing") return { kind: "off" }
+    if (state.kind === "failed") return { kind: "failed" }
+    const [current] = wantedTargets()
+    return current && entryOf(current)?.kind === "failed" ? { kind: "failed" } : { kind: "on" }
+  }
+
+  function moveTo(change: () => void): void {
+    const before: TranslationStatus["kind"] = status().kind
+    change()
+    abandonStale()
+    if (!enabled) return
+    if (status().kind !== before) changes.emit()
+    void pump()
+  }
+
   const unsubscribeModels: () => void = models.subscribe(() => {
     if (!enabled) return
     changes.emit()
@@ -272,14 +364,7 @@ export function createPageTranslations({
   })
 
   return {
-    status(): TranslationStatus {
-      if (!enabled) return { kind: "off" }
-      const state: ModelState = modelState()
-      if (state.kind === "downloading") return { kind: "downloading", progress: state.bytes / state.total }
-      if (state.kind === "missing") return { kind: "off" }
-      if (state.kind === "failed") return { kind: "failed" }
-      return wanted.length > 0 && entryOf(wanted[0])?.kind === "failed" ? { kind: "failed" } : { kind: "on" }
-    },
+    status,
     language: () => ({ chosen, automatic }),
     chooseLanguage(next: SourceLanguage | null): void {
       if (next === chosen) return
@@ -290,9 +375,12 @@ export function createPageTranslations({
       changes.emit()
       refresh()
     },
-    pageOf(session: ChapterSession, index: number): TranslatedPage | null {
-      const entry: Entry | undefined = enabled ? entryOf({ session, index }) : undefined
-      return entry?.kind === "done" ? entry.page : null
+    pagesOf(session: ChapterSession, index: number): TranslatedPage[] {
+      if (!enabled) return []
+      return targetsOf(session, index).flatMap(item => {
+        const entry: Entry | undefined = entryOf(item)
+        return entry?.kind === "done" ? [entry.page] : []
+      })
     },
     subscribe: changes.subscribe,
     enable(): void {
@@ -306,23 +394,34 @@ export function createPageTranslations({
     disable,
     retry(): void {
       if (!enabled) return
-      for (const item of wanted) {
-        if (entryOf(item)?.kind === "failed") entries.get(item.session)?.delete(keyOf(item.index))
+      for (const item of wantedTargets()) {
+        if (entryOf(item)?.kind === "failed") entries.get(item.session)?.delete(keyOf(item))
       }
       begin()
     },
     cancelDownload: models.cancel,
-    focus(session: ChapterSession | undefined, index: number): void {
-      wanted = session
-        ? [index, index + 1].filter(at => at < session.pageCount).map(at => ({ session, index: at }))
-        : []
-      refresh()
+    focus(session: ChapterSession | undefined, index: number, continuous: boolean): void {
+      moveTo(() => {
+        focused = session ? { session, index, continuous } : null
+      })
+    },
+    setVisible(session: ChapterSession, index: number, segmentId: string, isVisible: boolean): void {
+      const ids: Set<string> = visible.get(session) ?? new Set()
+      const id: string = `${index}|${segmentId}`
+      if (ids.has(id) === isVisible) return
+      moveTo(() => {
+        if (isVisible) ids.add(id)
+        else ids.delete(id)
+        if (ids.size) visible.set(session, ids)
+        else visible.delete(session)
+      })
     },
     refresh,
     dispose(): void {
       if (disposed) return
       disposed = true
-      wanted = []
+      focused = null
+      visible.clear()
       abandonStale()
       unsubscribeModels()
       unsubscribeEngine()

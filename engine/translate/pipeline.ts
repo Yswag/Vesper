@@ -1,7 +1,7 @@
 import type { LocaleId } from "../../i18n"
 import { log } from "../log"
 import type { MeasureText } from "./horizontal"
-import { speechBlocks, type RecognizedPage, type SpeechBlock } from "./layout"
+import { blocksOnPage, speechBlocks, type RecognizedPage, type SpeechBlock } from "./layout"
 import { translateModels } from "./models"
 import { placeBlocks, type BlockPlacement, type PlacementFrame, type TranslatedBlock } from "./placement"
 import { createPageRecognizer, type PageRecognizer } from "./recognizer"
@@ -55,7 +55,12 @@ export function createPagePipeline({
       const stored: RecognizedPage | null = await store.recognition(page)
       if (stored) return stored
       const started: number = Date.now()
-      const result: RecognizedPage | null = await recognizer.recognize(await loadImage(), page.language, isCancelled)
+      const result: RecognizedPage | null = await recognizer.recognize({
+        image: await loadImage(),
+        language: page.language,
+        segment: page.segment,
+        isCancelled,
+      })
       log("debug", "translate", `辨識 ${Date.now() - started}ms`)
       if (result) await store.saveRecognition(page, result)
       return result
@@ -86,11 +91,11 @@ export function createPagePipeline({
 
   return {
     async translatePage(request: TranslateRequest): Promise<TranslatedPage | null> {
-      const { language } = request.page
+      const { language, segment } = request.page
       if (language === request.target) return translatedPage([], request.target)
       const recognized: RecognizedPage | null = await recognize(request)
       if (!recognized || request.isCancelled?.()) return null
-      const blocks: SpeechBlock[] = speechBlocks(recognized, language)
+      const blocks: SpeechBlock[] = blocksOnPage(speechBlocks(recognized, language), segment)
       if (!blocks.length) return translatedPage([], request.target)
       const texts: string[] = await translate(request, blocks.map(block => block.text))
       if (request.isCancelled?.()) return null

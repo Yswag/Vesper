@@ -1,5 +1,6 @@
 import type { LocaleId } from "../../i18n"
 import { MAX_FONT, MIN_FONT } from "./layout"
+import { wordStarts } from "./words"
 
 export type CellKind = "glyph" | "compact" | "rotated"
 
@@ -73,15 +74,13 @@ function normalize(text: string): string {
     .replace(/[…⋯‥]+|[.。・]{2,}/g, "︙")
 }
 
-function wordStarts(text: string, locale: LocaleId): Set<number> {
-  const segments = new Intl.Segmenter(locale, { granularity: "word" }).segment(text)
-  const starts: number[] = Array.from(segments, segment => segment.index)
-  return new Set(starts.filter(at => at === 0 || !/[0-9]/.test(text[at - 1])))
+function cellStarts(text: string, locale: LocaleId): Set<number> {
+  return new Set(wordStarts(text, locale).filter(at => at === 0 || !/[0-9]/.test(text[at - 1])))
 }
 
 function cellsOf(source: string, locale: LocaleId): VerticalCell[] {
   const text: string = normalize(source)
-  const starts: Set<number> = wordStarts(text, locale)
+  const starts: Set<number> = cellStarts(text, locale)
   const cells: VerticalCell[] = []
   for (const match of text.matchAll(TOKEN)) {
     const token: string = match[0]

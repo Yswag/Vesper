@@ -168,6 +168,7 @@ export function ReaderStatusOverlay({
 function ReaderPageTracker({
   leadingPage,
   translations,
+  continuous,
   session,
   pageCount,
   ready,
@@ -180,6 +181,7 @@ function ReaderPageTracker({
 }: {
   leadingPage: PageSignal
   translations: PageTranslations
+  continuous: boolean
   session: ChapterSession | undefined
   pageCount: number
   ready: boolean
@@ -207,8 +209,8 @@ function ReaderPageTracker({
   }, [session, page, pageCount])
 
   useEffect(() => {
-    translations.focus(session, page)
-  }, [translations, session, page])
+    translations.focus(session, page, continuous)
+  }, [translations, session, page, continuous])
 
   const prefetchedEpId = useRef<string | null>(null)
   useEffect(() => {
@@ -1454,6 +1456,7 @@ function ReaderContent({
         <ReaderPageTracker
           leadingPage={leadingPage}
           translations={translations}
+          continuous={!paginated}
           session={focusSession}
           pageCount={focusPageCount}
           ready={focusEntry ? true : sessionEpId.current === currentEpId}

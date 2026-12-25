@@ -59,7 +59,7 @@ function placeBlock(
   const text: BlockText =
     block.vertical && target.startsWith("zh")
       ? { kind: "columns", layout: layoutVertical(block.translated, width, height, target) }
-      : { kind: "rows", layout: layoutHorizontal(block.translated, width, height, measure) }
+      : { kind: "rows", layout: layoutHorizontal(block.translated, width, height, target, measure) }
   const inner =
     text.kind === "columns"
       ? { width: Math.max(width, text.layout.columns.length * text.layout.columnWidth), height }

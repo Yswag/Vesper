@@ -1,4 +1,5 @@
 import type { SourceLanguage } from "./language"
+import type { PageSegment } from "./segments"
 
 export interface Box {
   x: number
@@ -39,9 +40,11 @@ export interface SpeechBlock {
 const KIND_PRIORITY: Record<RegionKind, number> = { bubble: 0, text: 1, free: 2 }
 const DUPLICATE_OVERLAP = 0.7
 const RUBY_RATIO = 0.6
-const BUBBLE_INSET = 0.78
+const VERTICAL_BUBBLE_INSET = 0.78
+const HORIZONTAL_BUBBLE_INSET = 0.7
 const TEXT_PADDING = 6
-const BUBBLE_BACKGROUND = "#ffffff"
+const PAPER = "#ffffff"
+const PAPER_CHANNEL = 230
 export const MIN_FONT = 6
 export const MAX_FONT = 22
 const READABLE = /[\p{L}\p{N}]/u
@@ -52,6 +55,10 @@ const NARRATION: Record<SourceLanguage, RegExp> = {
   ko: /\p{Script=Hangul}/u,
 }
 const LINE_SEPARATOR: Record<SourceLanguage, string> = { ja: "", en: " ", ko: " " }
+
+function corrected(text: string, language: SourceLanguage): string {
+  return language === "ko" ? text.replace(/[\u110fコ]/g, "ㅋ") : text
+}
 
 function right(box: Box): number {
   return box.x + box.width
@@ -157,6 +164,26 @@ function largest(lines: RecognizedLine[]): RecognizedLine {
   return lines.reduce((best, line) => (area(line.box) > area(best.box) ? line : best))
 }
 
+function bubbleBackground(lines: RecognizedLine[]): string {
+  const color: string = largest(lines).background
+  const isPaper: boolean = [1, 3, 5].every(at => parseInt(color.slice(at, at + 2), 16) >= PAPER_CHANNEL)
+  return isPaper ? PAPER : color
+}
+
+export function blocksOnPage(blocks: SpeechBlock[], segment: PageSegment): SpeechBlock[] {
+  const { id, top, bottom, ownedFrom, ownedTo } = segment
+  return blocks
+    .map(block => ({
+      ...block,
+      id: `${id}:${block.id}`,
+      box: { ...block.box, y: top + block.box.y * (bottom - top), height: block.box.height * (bottom - top) },
+    }))
+    .filter(({ box }) => {
+      const center: number = box.y + box.height / 2
+      return center >= ownedFrom && (center < ownedTo || ownedTo === 1)
+    })
+}
+
 export function speechBlocks(page: RecognizedPage, language: SourceLanguage): SpeechBlock[] {
   const containers: RecognizedRegion[] = containersOf(page.regions)
   const groups: Map<number, RecognizedLine[]> = new Map()
@@ -174,17 +201,19 @@ export function speechBlocks(page: RecognizedPage, language: SourceLanguage): Sp
     const free: boolean = container.kind === "free"
     const body: RecognizedLine[] = free ? withoutRuby(lines) : lines
     const text: string = readingOrder(body, language === "ja" && isVertical(body))
-      .map(line => line.text)
+      .map(line => corrected(line.text, language))
       .join(LINE_SEPARATOR[language])
     if (!(free ? NARRATION[language] : READABLE).test(text)) continue
     const bounds: Box = inflate(lines.map(line => line.box).reduce(union), TEXT_PADDING)
-    const cover: Box = free ? bounds : union(bounds, scaleFromCenter(container.box, BUBBLE_INSET))
+    const vertical: boolean = language === "ja" && isVertical(lines)
+    const inset: number = vertical ? VERTICAL_BUBBLE_INSET : HORIZONTAL_BUBBLE_INSET
+    const cover: Box = free ? bounds : union(bounds, scaleFromCenter(container.box, inset))
     const box: Box = intersect(cover, { x: 0, y: 0, width: page.width, height: page.height })
     blocks.push({
       id: String(owner),
       text,
-      vertical: language === "ja" && isVertical(lines),
-      background: free ? largest(lines).background : BUBBLE_BACKGROUND,
+      vertical,
+      background: free ? largest(lines).background : bubbleBackground(lines),
       box: {
         x: box.x / page.width,
         y: box.y / page.height,

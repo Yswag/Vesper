@@ -1,9 +1,26 @@
-import { Canvas, useEffect, useMemo, useState, type CanvasRenderingContext, type Font } from "scripting"
+import {
+  Canvas,
+  Rectangle,
+  VStack,
+  ZStack,
+  useEffect,
+  useMemo,
+  useState,
+  type CanvasRenderingContext,
+  type Font,
+} from "scripting"
 
 import type { ChapterSession } from "../app/comic"
 import type { PageTranslations } from "../app/pageTranslation"
 import type { SlotHalf } from "../engine/pageslots"
-import type { BlockPlacement, MeasureText, TranslatedPage } from "../engine/translate/index"
+import {
+  segmentPage,
+  type BlockPlacement,
+  type MeasureText,
+  type PageSegment,
+  type PlacementFrame,
+  type TranslatedPage,
+} from "../engine/translate/index"
 import type { LocaleId } from "../i18n"
 
 const FONT_NAMES: Record<LocaleId, string> = {
@@ -13,6 +30,23 @@ const FONT_NAMES: Record<LocaleId, string> = {
 }
 const MEASURE_SIZE = 100
 const COMPACT_WIDTH = 1.6
+const VISIBLE_THRESHOLD = 0.05
+
+interface KnownPlacements {
+  key: string
+  placed: BlockPlacement[]
+}
+
+const knownPlacements: WeakMap<TranslatedPage, KnownPlacements> = new WeakMap()
+
+function placementsOf(page: TranslatedPage, frame: PlacementFrame, measure: MeasureText): BlockPlacement[] {
+  const key: string = `${frame.width}|${frame.height}|${frame.half ?? ""}`
+  const known: KnownPlacements | undefined = knownPlacements.get(page)
+  if (known?.key === key) return known.placed
+  const placed: BlockPlacement[] = page.place(frame, measure)
+  knownPlacements.set(page, { key, placed })
+  return placed
+}
 
 function fontOf(name: string, size: number): Font {
   return { name, size } as unknown as Font
@@ -78,30 +112,42 @@ function drawBlock(ctx: CanvasRenderingContext, placed: BlockPlacement, fontName
   })
 }
 
-export function TranslationOverlay({ page, width, height, half }: {
-  page: TranslatedPage
+export function TranslationOverlay({ pages, width, height, half }: {
+  pages: TranslatedPage[]
   width: number
   height: number
   half?: SlotHalf
 }) {
-  const fontName: string = FONT_NAMES[page.target]
-  const placementsFor = useMemo(() => {
-    let placed: BlockPlacement[] | null = null
-    return (measure: MeasureText): BlockPlacement[] => (placed ??= page.place({ width, height, half }, measure))
-  }, [page, width, height, half])
+  const fontName: string = FONT_NAMES[pages[0].target]
   return (
     <Canvas
       opaque={false}
       allowsHitTesting={false}
       frame={{ width, height }}
       draw={ctx => {
-        const placements: BlockPlacement[] = placementsFor(measureWith(ctx, fontName))
+        const measure: MeasureText = measureWith(ctx, fontName)
+        const placements: BlockPlacement[] = pages.flatMap(page => placementsOf(page, { width, height, half }, measure))
         ctx.textAlign = "center"
         ctx.textBaseline = "middle"
         for (const placed of placements) drawBlock(ctx, placed, fontName)
       }}
     />
   )
+}
+
+function SegmentMarker({ height, onVisible }: { height: number; onVisible: (visible: boolean) => void }) {
+  useEffect(() => () => onVisible(false), [])
+  return (
+    <Rectangle
+      fill="clear"
+      frame={{ maxWidth: "infinity", height }}
+      onScrollVisibilityChange={{ threshold: VISIBLE_THRESHOLD, onChanged: onVisible }}
+    />
+  )
+}
+
+function samePages(a: TranslatedPage[], b: TranslatedPage[]): boolean {
+  return a.length === b.length && a.every((page, at) => page === b[at])
 }
 
 export function PageTranslationLayer({ translations, session, index, width, height, half }: {
@@ -112,13 +158,32 @@ export function PageTranslationLayer({ translations, session, index, width, heig
   height: number
   half?: SlotHalf
 }) {
-  const [page, setPage] = useState<TranslatedPage | null>(() => translations.pageOf(session, index))
+  const [pages, setPages] = useState<TranslatedPage[]>(() => translations.pagesOf(session, index))
+  const aspect: number | null = session.aspectOf(index)
+  const segments: PageSegment[] = useMemo(() => (aspect ? segmentPage(aspect) : []), [aspect])
   useEffect(() => {
-    const sync = (): void => setPage(translations.pageOf(session, index))
+    const sync = (): void => {
+      const next: TranslatedPage[] = translations.pagesOf(session, index)
+      setPages(previous => (samePages(previous, next) ? previous : next))
+    }
     sync()
     return translations.subscribe(sync)
   }, [translations, session, index])
-  return page && page.blocks.length > 0 ? (
-    <TranslationOverlay page={page} width={width} height={height} half={half} />
-  ) : null
+  const translated: TranslatedPage[] = useMemo(() => pages.filter(page => page.blocks.length > 0), [pages])
+  return (
+    <ZStack frame={{ width, height }} allowsHitTesting={false}>
+      <VStack spacing={0}>
+        {segments.map(segment => (
+          <SegmentMarker
+            key={segment.id}
+            height={(segment.ownedTo - segment.ownedFrom) * height}
+            onVisible={visible => translations.setVisible(session, index, segment.id, visible)}
+          />
+        ))}
+      </VStack>
+      {translated.length > 0 ? (
+        <TranslationOverlay key="text" pages={translated} width={width} height={height} half={half} />
+      ) : null}
+    </ZStack>
+  )
 }

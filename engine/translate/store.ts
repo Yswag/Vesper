@@ -4,6 +4,7 @@ import { log } from "../log"
 import type { SourceLanguage } from "./language"
 import type { RecognizedPage } from "./layout"
 import { MODEL_VERSION } from "./models"
+import type { PageSegment } from "./segments"
 
 export interface PageKey {
   sourceKey: string
@@ -11,6 +12,7 @@ export interface PageKey {
   epId: string
   imageKey: string
   language: SourceLanguage
+  segment: PageSegment
 }
 
 export interface StoredTranslation {
@@ -32,7 +34,7 @@ export interface ResultStoreOptions {
   maxBytes?: number
 }
 
-const RECOGNIZER_VERSION = 2
+const RECOGNIZER_VERSION = 3
 const MAX_BYTES: number = 20 * 1024 * 1024
 const TRIM_RATIO = 0.8
 
@@ -50,6 +52,7 @@ export function recognitionKey(page: PageKey): string {
     page.epId,
     page.imageKey,
     page.language,
+    page.segment.id,
     MODEL_VERSION,
     RECOGNIZER_VERSION,
   ])

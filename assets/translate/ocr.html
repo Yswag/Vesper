@@ -20,7 +20,6 @@ const DARK_INK = 110;
 const LIGHT_INK = 150;
 const CELL_PADDING = 3;
 const BORDER_GAP = 2;
-const MAX_PAGE_RATIO = 2.2;
 const MEAN = [0.406, 0.456, 0.485];
 const STD = [0.225, 0.224, 0.229];
 
@@ -258,9 +257,31 @@ function borderColor(page, box) {
     const values = [];
     for (const edge of edges) for (let i = offset; i < edge.length; i += 4) values.push(edge[i]);
     values.sort((a, b) => a - b);
-    return values[values.length >> 1].toString(16).padStart(2, "0");
+    return values[values.length >> 1];
   };
-  return "#" + channel(0) + channel(1) + channel(2);
+  return hexColor([channel(0), channel(1), channel(2)]);
+}
+
+function hexColor(channels) {
+  return "#" + channels.map(value => Math.round(value).toString(16).padStart(2, "0")).join("");
+}
+
+function dominantColor(page, box) {
+  const width = Math.max(1, Math.round(box.width)), height = Math.max(1, Math.round(box.height));
+  const pixels = page.getContext("2d").getImageData(Math.floor(box.x), Math.floor(box.y), width, height).data;
+  const buckets = new Map();
+  let best = null;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const key = ((pixels[i] >> 5) << 6) | ((pixels[i + 1] >> 5) << 3) | (pixels[i + 2] >> 5);
+    const bucket = buckets.get(key) ?? { count: 0, r: 0, g: 0, b: 0 };
+    bucket.count++;
+    bucket.r += pixels[i];
+    bucket.g += pixels[i + 1];
+    bucket.b += pixels[i + 2];
+    buckets.set(key, bucket);
+    if (!best || bucket.count > best.count) best = bucket;
+  }
+  return hexColor([best.r / best.count, best.g / best.count, best.b / best.count]);
 }
 
 function holdsCenter(outer, inner) {
@@ -268,28 +289,28 @@ function holdsCenter(outer, inner) {
   return x >= outer.x && x <= outer.x + outer.width && y >= outer.y && y <= outer.y + outer.height;
 }
 
-window.recognizePage = async (url, vertical) => {
+window.recognizePage = async (url, vertical, top, bottom) => {
   window.cancelRun = false;
   readsVertical = vertical;
   const image = new Image();
   image.src = url;
   await image.decode();
-  const page = createCanvas(image.naturalWidth, image.naturalHeight);
-  page.getContext("2d").drawImage(image, 0, 0);
+  const start = Math.round(top * image.naturalHeight), end = Math.round(bottom * image.naturalHeight);
+  const page = createCanvas(image.naturalWidth, end - start);
+  page.getContext("2d").drawImage(image, 0, -start);
   image.src = "";
   try {
     const lines = [];
-    if (page.height / page.width >= MAX_PAGE_RATIO) {
-      return JSON.stringify({ width: page.width, height: page.height, regions: [], lines });
-    }
     const regions = await findRegions(page);
     if (regions.length) {
       for (const box of await findLines(page)) {
-        if (!regions.some(region => holdsCenter(region.box, box))) continue;
+        const holders = regions.filter(region => holdsCenter(region.box, box));
+        if (!holders.length) continue;
         await yieldToHost();
         if (window.cancelRun) return "null";
         const text = await readLine(page, box);
-        if (text) lines.push({ box, text, background: borderColor(page, box) });
+        const narration = holders.every(region => region.kind === "free");
+        if (text) lines.push({ box, text, background: (narration ? borderColor : dominantColor)(page, box) });
       }
     }
     return JSON.stringify({ width: page.width, height: page.height, regions, lines });
