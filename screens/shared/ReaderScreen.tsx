@@ -430,8 +430,13 @@ function ReaderContent({
   const [settings, setSettings] = useState<ReaderSettings>(initialSettings.settings)
   const [canUpscale] = useState(() => hasPro())
   const [translationHost] = useState(() => new Translation())
+  const fallbackShown = useObservable(false)
   const [translations] = useState(() =>
-    createPageTranslations({ scope, backend: { kind: "system", host: translationHost } })
+    createPageTranslations({
+      scope,
+      host: translationHost,
+      onFallback: () => fallbackShown.setValue(true),
+    })
   )
   const locale = getLocale()
   useEffect(() => translations.refresh(), [locale])
@@ -1227,6 +1232,12 @@ function ReaderContent({
       environments={{ colorScheme: "dark" }}
       background={fill.canvas}
       translationHost={translationHost}
+      toast={{
+        message: t("reader.translateFallback"),
+        isPresented: fallbackShown,
+        duration: 2.5,
+        position: "top",
+      }}
       sheet={{
         isPresented: showChapterSheet,
         onChanged: setShowChapterSheet,

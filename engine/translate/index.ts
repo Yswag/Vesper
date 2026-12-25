@@ -1,5 +1,6 @@
 import type { PagePipeline, TranslatedPage, TranslateRequest } from "./pipeline"
 
+export { AiTranslationError } from "./errors"
 export { ModelsMissingError, translateModels } from "./models"
 export type { MeasureText } from "./horizontal"
 export type { ModelState, ModelStore } from "./models"

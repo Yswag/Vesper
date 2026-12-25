@@ -1,4 +1,5 @@
 import type { LocaleId } from "../../i18n"
+import { AiTranslationError } from "./errors"
 
 export interface PageTranslator {
   readonly id: string
@@ -12,14 +13,21 @@ export interface AiModel {
 
 export type TranslationBackend = { kind: "system"; host: Translation } | { kind: "ai"; model: AiModel }
 
-interface TranslatedItem {
+export interface TranslatedItem {
   id: number
   text: string
 }
 
+export type AiRequest = (prompt: string, model: AiModel) => Promise<{ items?: TranslatedItem[] }>
+
+export interface AiTranslatorOptions {
+  request?: AiRequest
+  timeoutMs?: number
+}
+
 const SOURCE = "ja"
 const ATTEMPTS = 2
-const TIMEOUT_MS = 60_000
+const TIMEOUT_MS = 30_000
 const PROMPT_VERSION = 1
 
 const RESPONSE_SCHEMA: JSONSchemaObject = {
@@ -74,9 +82,13 @@ export function orderedTranslations(items: TranslatedItem[] | undefined, count: 
   return texts
 }
 
-function withTimeout<T>(task: Promise<T>): Promise<T> {
+function requestAssistant(prompt: string, { providerID, modelId }: AiModel): Promise<{ items?: TranslatedItem[] }> {
+  return Assistant.requestStructuredData(prompt, RESPONSE_SCHEMA, { providerID, modelId })
+}
+
+function withTimeout<T>(task: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("AI 翻譯逾時")), TIMEOUT_MS)
+    const timer = setTimeout(() => reject(new Error(`no response in ${timeoutMs}ms`)), timeoutMs)
     task.then(resolve, reject).finally(() => clearTimeout(timer))
   })
 }
@@ -90,22 +102,25 @@ function createSystemTranslator(host: Translation): PageTranslator {
   }
 }
 
-function createAiTranslator(model: AiModel): PageTranslator {
+export function createAiTranslator(
+  model: AiModel,
+  { request = requestAssistant, timeoutMs = TIMEOUT_MS }: AiTranslatorOptions = {}
+): PageTranslator {
   return {
     id: `ai:${PROMPT_VERSION}:${model.providerID}:${model.modelId}`,
     async translate(texts: string[], target: LocaleId): Promise<string[]> {
       const prompt: string = promptFor(texts, target)
       for (let attempt: number = 0; attempt < ATTEMPTS; attempt++) {
-        const response = await withTimeout(
-          Assistant.requestStructuredData<{ items?: TranslatedItem[] }>(prompt, RESPONSE_SCHEMA, {
-            providerID: model.providerID,
-            modelId: model.modelId,
-          })
-        )
-        const ordered: string[] | null = orderedTranslations(response?.items, texts.length)
+        let items: TranslatedItem[] | undefined
+        try {
+          items = (await withTimeout(request(prompt, model), timeoutMs))?.items
+        } catch (error: unknown) {
+          throw new AiTranslationError("unavailable", error instanceof Error ? error.message : String(error))
+        }
+        const ordered: string[] | null = orderedTranslations(items, texts.length)
         if (ordered) return ordered
       }
-      throw new Error("AI 回傳的譯文有缺漏")
+      throw new AiTranslationError("incomplete", `${texts.length} items expected`)
     },
   }
 }

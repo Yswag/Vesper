@@ -12,6 +12,7 @@ import {
   setPrefetchPages,
   type ReaderSettings,
 } from "../library/readerSettings"
+import { TranslateEngineSection } from "./TranslateEngineSection"
 
 export interface ReaderSettingsSheetProps {
   settings: ReaderSettings
@@ -218,6 +219,8 @@ export function ReaderSettingsSheet({
             }}
           />
         </Section>
+
+        {canUpscale ? <TranslateEngineSection /> : null}
       </Form>
     </VStack>
   )

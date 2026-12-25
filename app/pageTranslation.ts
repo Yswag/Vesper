@@ -3,10 +3,12 @@ import { createEmitter, type Emitter } from "../engine/emitter"
 import { log } from "../engine/log"
 import { hasPro } from "../engine/pro"
 import {
+  AiTranslationError,
   disposeTranslateEngine,
   ModelsMissingError,
   translateModels,
   translatePage,
+  type AiModel,
   type ModelState,
   type ModelStore,
   type TranslatedPage,
@@ -15,6 +17,7 @@ import {
 } from "../engine/translate/index"
 import { getLocale, type LocaleId } from "../i18n"
 import { isTranslateEnabled, setTranslateEnabled, type ReaderScope } from "../library/readerSettings"
+import { activeAiModel, subscribeTranslateSetting } from "./translateSetting"
 
 export type TranslationStatus =
   | { kind: "off" }
@@ -37,7 +40,10 @@ export interface PageTranslations {
 
 export interface PageTranslationsOptions {
   scope: ReaderScope
-  backend: TranslationBackend
+  host: Translation
+  onFallback?: () => void
+  aiModel?: () => AiModel | null
+  subscribeEngine?: (listener: () => void) => () => void
   models?: ModelStore
   allowed?: boolean
   translate?: (request: TranslateRequest) => Promise<TranslatedPage | null>
@@ -51,14 +57,17 @@ interface Target {
   index: number
 }
 
-type Entry = { kind: "done"; page: TranslatedPage } | { kind: "failed" }
+type Entry = { kind: "done"; page: TranslatedPage; fallbackIn: number | null } | { kind: "failed" }
 
 const MEMORY_HEADROOM_BYTES: number = 200 * 1024 * 1024
 const MEMORY_RETRY_MS = 3000
 
 export function createPageTranslations({
   scope,
-  backend,
+  host,
+  onFallback,
+  aiModel = activeAiModel,
+  subscribeEngine = subscribeTranslateSetting,
   models = translateModels,
   allowed = hasPro(),
   translate = translatePage,
@@ -74,9 +83,37 @@ export function createPageTranslations({
   let running: boolean = false
   let wanted: Target[] = []
   let memoryTimer: number | null = null
+  let attempt: number = 0
+  let aiDown: boolean = false
+  let notified: boolean = false
+  let abandonable: { isCancelled: () => boolean; abandon: () => void } | null = null
 
-  const keyOf = (index: number): string => `${target()}|${index}`
-  const entryOf = ({ session, index }: Target): Entry | undefined => entries.get(session)?.get(keyOf(index))
+  const engineKey = (): string => JSON.stringify(aiModel())
+  const keyOf = (index: number): string => `${target()}|${engineKey()}|${index}`
+
+  function entryOf({ session, index }: Target): Entry | undefined {
+    const entry: Entry | undefined = entries.get(session)?.get(keyOf(index))
+    const stale: boolean = entry?.kind === "done" && entry.fallbackIn !== null && entry.fallbackIn !== attempt
+    return stale ? undefined : entry
+  }
+
+  function retryAi(): void {
+    attempt++
+    aiDown = false
+    notified = false
+  }
+
+  function reportFallback(error: AiTranslationError): void {
+    log("warning", "translate", "AI 翻譯失敗，改用系統翻譯", error)
+    if (error.reason === "unavailable") aiDown = true
+    if (notified) return
+    notified = true
+    onFallback?.()
+  }
+
+  function abandonStale(): void {
+    if (abandonable?.isCancelled()) abandonable.abandon()
+  }
 
   function record({ session, index }: Target, entry: Entry): void {
     const known: Map<string, Entry> = entries.get(session) ?? new Map()
@@ -106,16 +143,21 @@ export function createPageTranslations({
   async function run(item: Target): Promise<void> {
     const { session, index } = item
     const locale: LocaleId = target()
+    const engine: string = engineKey()
+    const model: AiModel | null = aiDown ? null : aiModel()
+    const startedIn: number = attempt
     const isCancelled = (): boolean =>
       disposed ||
       !enabled ||
       target() !== locale ||
+      engineKey() !== engine ||
+      attempt !== startedIn ||
       !wanted.some(other => other.session === session && other.index === index)
     used = true
     const started: number = Date.now()
-    try {
-      const { sourceKey, comicId, epId } = session.ref
-      const page: TranslatedPage | null = await translate({
+    const { sourceKey, comicId, epId } = session.ref
+    const request = (backend: TranslationBackend): Promise<TranslatedPage | null> =>
+      translate({
         page: { sourceKey, comicId, epId, imageKey: session.imageKey(index) },
         loadImage: async () => {
           const data: Data | null = Data.fromUint8Array(await session.pageImage(index))
@@ -126,10 +168,33 @@ export function createPageTranslations({
         backend,
         isCancelled,
       })
-      if (page && target() === locale) {
-        log("debug", "translate", `第 ${index + 1} 頁譯好 ${page.blocks.length} 塊 ${Date.now() - started}ms`)
-        record(item, { kind: "done", page })
-      } else if (!isCancelled()) record(item, { kind: "failed" })
+
+    async function requestAi(chosen: AiModel): Promise<TranslatedPage | null | AiTranslationError> {
+      const abandoned: Promise<null> = new Promise(resolve => {
+        abandonable = { isCancelled, abandon: () => resolve(null) }
+      })
+      const answer = request({ kind: "ai", model: chosen }).catch((error: unknown) => {
+        if (error instanceof AiTranslationError) return error
+        throw error
+      })
+      try {
+        return await Promise.race([answer, abandoned])
+      } finally {
+        abandonable = null
+      }
+    }
+
+    try {
+      const answer = model ? await requestAi(model) : await request({ kind: "system", host })
+      if (isCancelled()) return
+      const failure: AiTranslationError | null = answer instanceof AiTranslationError ? answer : null
+      if (failure) reportFallback(failure)
+      const page: TranslatedPage | null =
+        answer instanceof AiTranslationError ? await request({ kind: "system", host }) : answer
+      if (!page || isCancelled()) return
+      log("debug", "translate", `第 ${index + 1} 頁譯好 ${page.blocks.length} 塊 ${Date.now() - started}ms`)
+      const fellBack: boolean = failure !== null || (aiDown && aiModel() !== null)
+      record(item, { kind: "done", page, fallbackIn: fellBack ? startedIn : null })
     } catch (error: unknown) {
       if (error instanceof ModelsMissingError || isCancelled()) return
       log("warning", "translate", `第 ${index + 1} 頁翻譯失敗`, error)
@@ -161,13 +226,25 @@ export function createPageTranslations({
   function disable(): void {
     enabled = false
     setTranslateEnabled(scope, false)
+    abandonStale()
     changes.emit()
+  }
+
+  function refresh(): void {
+    abandonStale()
+    if (!enabled) return
+    changes.emit()
+    void pump()
   }
 
   const unsubscribeModels: () => void = models.subscribe(() => {
     if (!enabled) return
     changes.emit()
     void pump()
+  })
+  const unsubscribeEngine: () => void = subscribeEngine(() => {
+    retryAi()
+    refresh()
   })
 
   return {
@@ -186,6 +263,7 @@ export function createPageTranslations({
     enable(): void {
       if (enabled || !allowed) return
       enabled = true
+      retryAi()
       setTranslateEnabled(scope, true)
       begin()
     },
@@ -202,20 +280,16 @@ export function createPageTranslations({
       wanted = session
         ? [index, index + 1].filter(at => at < session.pageCount).map(at => ({ session, index: at }))
         : []
-      if (!enabled) return
-      changes.emit()
-      void pump()
+      refresh()
     },
-    refresh(): void {
-      if (!enabled) return
-      changes.emit()
-      void pump()
-    },
+    refresh,
     dispose(): void {
       if (disposed) return
       disposed = true
       wanted = []
+      abandonStale()
       unsubscribeModels()
+      unsubscribeEngine()
       if (memoryTimer !== null) clearTimeout(memoryTimer)
       if (used) void release().catch((error: unknown) => log("warning", "translate", "釋放翻譯引擎失敗", error))
     },
