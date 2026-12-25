@@ -37,6 +37,7 @@ async function run() {
   await installLocaleSetting(Device.systemLocales)
 
   reloadLibraryFromDisk()
+  Script.onResume(() => reloadLibraryFromDisk())
 
   purgeLegacyImageCacheOnce()
   scheduleFirstFrameCleanup()

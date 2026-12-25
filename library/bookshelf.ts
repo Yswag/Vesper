@@ -78,8 +78,11 @@ function normalize(parsed: Partial<Library>): Library {
 const KV_KEY = "venera:library"
 const FLUSH_DELAY = 500
 
+type Change = (library: Library, replaying: boolean) => boolean | void
+
 let cache: Library | null = null
-let diskUnread = false
+let cacheStamp: string | null = null
+let pending: Change[] = []
 let timer: ReturnType<typeof setTimeout> | null = null
 
 let revision = 0
@@ -100,22 +103,37 @@ function libraryPath(): string {
 
 const libraryFile = jsonFile<Partial<Library>>({ path: libraryPath, isValid: isLibraryShape })
 
+function diskStamp(): string | null {
+  try {
+    const stat = FileManager.statSync(libraryPath())
+    return `${stat.modificationDate}:${stat.size}`
+  } catch {
+    return null
+  }
+}
+
 function load(): Library {
   if (cache) return cache
+  const stamp = diskStamp()
   const disk = libraryFile.read()
-  diskUnread = disk.state === "unreadable" && fileAccess() !== false
-  if (disk.state === "ok") cache = normalize(disk.value)
-  else if (disk.state === "damaged") cache = normalize({})
-  else cache = readKv()
+  if (disk.state === "ok") {
+    cache = normalize(disk.value)
+    cacheStamp = stamp
+  } else {
+    cache = disk.state === "damaged" ? normalize({}) : readKv()
+  }
   return cache
 }
 
 export function reloadLibraryFromDisk(): void {
+  const stamp = diskStamp()
+  if (cache && stamp !== null && stamp === cacheStamp) return
   const disk = libraryFile.read()
-  if (disk.state === "ok") cache = normalize(disk.value)
-  else if (diskUnread && disk.state !== "unreadable") cache = null
-  else return
-  diskUnread = false
+  if (disk.state !== "ok") return
+  const latest = normalize(disk.value)
+  for (const change of pending) change(latest, true)
+  cache = latest
+  cacheStamp = stamp
   revision++
   bus.emitDebounced()
 }
@@ -129,18 +147,22 @@ function schedule() {
 }
 
 export function flushLibrary(): void {
-  if (!cache) return
   if (timer !== null) {
     clearTimeout(timer)
     timer = null
   }
-  if (diskUnread) {
-    reloadLibraryFromDisk()
+  if (pending.length === 0) return
+  reloadLibraryFromDisk()
+  const library = load()
+  const result = libraryFile.write(library)
+  if (result.ok) {
+    cacheStamp = diskStamp()
+    pending = []
     return
   }
-  const result = libraryFile.write(cache)
-  if (result.ok) return
-  if (result.reason === "failed" || fileAccess() === false) kv.set(KV_KEY, JSON.stringify(cache))
+  const denied = fileAccess() === false
+  if (result.reason === "failed" || denied) kv.set(KV_KEY, JSON.stringify(library))
+  if (denied) pending = []
 }
 
 function readKv(): Library {
@@ -156,8 +178,9 @@ function readKv(): Library {
 
 type NotifyMode = "now" | "debounced" | "none"
 
-function mutate(fn: (library: Library) => boolean | void, notify: NotifyMode = "debounced"): void {
-  if (fn(load()) === false) return
+function mutate(change: Change, notify: NotifyMode = "debounced"): void {
+  if (change(load(), false) === false) return
+  pending.push(change)
   revision++
   schedule()
   if (notify === "now") {
@@ -229,15 +252,6 @@ function withReadIds(entry: Progress, ids: string[] | undefined): Progress {
   return { ...entry, readEpIds: ids && ids.length > 0 ? ids : undefined }
 }
 
-function recordFor(library: Library, sourceKey: string, comicId: string): Progress {
-  const key = keyOf(sourceKey, comicId)
-  const existing = library.progress[key]
-  if (existing) return existing
-  const record: Progress = { sourceKey, comicId, title: "", epId: "", epTitle: "", updatedAt: Date.now() }
-  library.progress[key] = record
-  return record
-}
-
 
 export function listFavorites(): Favorite[] {
   if (favoritesCache?.revision !== revision) {
@@ -251,20 +265,19 @@ export function isFavorite(sourceKey: string, comicId: string): boolean {
 }
 
 export function toggleFavorite(entry: Omit<Favorite, "addedAt">): boolean {
-  let added = false
+  if (isFavorite(entry.sourceKey, entry.comicId)) {
+    removeFavorite(entry.sourceKey, entry.comicId)
+    return false
+  }
+  const favorite: Favorite = { ...entry, addedAt: Date.now() }
   mutate(library => {
-    const index = library.favorites.findIndex(
+    const exists = library.favorites.some(
       item => item.sourceKey === entry.sourceKey && item.comicId === entry.comicId
     )
-    if (index >= 0) {
-      library.favorites.splice(index, 1)
-      return
-    }
-    library.favorites.push({ ...entry, addedAt: Date.now() })
+    if (!exists) library.favorites.push(favorite)
     markSeen(library, entry.sourceKey, entry.comicId)
-    added = true
   }, "now")
-  return added
+  return true
 }
 
 export function removeFavorite(sourceKey: string, comicId: string) {
@@ -293,9 +306,11 @@ export function listProgress(): Progress[] {
 }
 
 export function setProgress(entry: Omit<Progress, "updatedAt">, options: { notify?: boolean } = {}) {
-  mutate(library => {
+  const now = Date.now()
+  mutate((library, replaying) => {
     const key = keyOf(entry.sourceKey, entry.comicId)
     const previous = library.progress[key]
+    const outdated = replaying && Boolean(previous?.epId) && previous.updatedAt > now
     const finished =
       entry.page !== undefined &&
       entry.pageCount !== undefined &&
@@ -307,10 +322,10 @@ export function setProgress(entry: Omit<Progress, "updatedAt">, options: { notif
       entry.page !== undefined && (previous?.epId !== entry.epId || previous?.page !== entry.page)
     const newlyFinished = finished && Boolean(entry.epId) && !(readEpIds ?? []).includes(entry.epId)
     if (turnedPage || newlyFinished) {
-      recordActivity(library, { chapters: newlyFinished ? 1 : 0, pages: turnedPage ? 1 : 0 }, entry)
+      recordActivity(library, { chapters: newlyFinished ? 1 : 0, pages: turnedPage ? 1 : 0 }, entry, now)
     }
     const ids = newlyFinished ? cleanIds([...(readEpIds ?? []), entry.epId]) : readEpIds
-    library.progress[key] = withReadIds({ ...entry, updatedAt: Date.now() }, ids)
+    library.progress[key] = withReadIds(outdated ? previous : { ...entry, updatedAt: now }, ids)
     markSeen(library, entry.sourceKey, entry.comicId)
   }, options.notify === false ? "none" : "debounced")
 }
@@ -322,6 +337,7 @@ export function notifyLibrary(): void {
 export function markChapterRead(sourceKey: string, comicId: string, epIds: string[], isRead: boolean): void {
   const ids = cleanIds(epIds)
   if (!ids) return
+  const shell: Progress = { sourceKey, comicId, title: "", epId: "", epTitle: "", updatedAt: Date.now() }
   mutate(library => {
     const key = keyOf(sourceKey, comicId)
     const existing = library.progress[key]
@@ -334,7 +350,7 @@ export function markChapterRead(sourceKey: string, comicId: string, epIds: strin
     if (next.length === 0 && existing !== undefined && !existing.epId) {
       delete library.progress[key]
     } else {
-      library.progress[key] = withReadIds(existing ?? recordFor(library, sourceKey, comicId), next)
+      library.progress[key] = withReadIds(existing ?? shell, next)
     }
     if (isRead) markSeen(library, sourceKey, comicId)
   }, "now")
@@ -363,10 +379,11 @@ export function isChapterRead(sourceKey: string, comicId: string, epId: string):
 }
 
 export function clearProgress(sourceKey: string, comicId: string) {
-  mutate(library => {
+  const now = Date.now()
+  mutate((library, replaying) => {
     const key = keyOf(sourceKey, comicId)
     const entry = library.progress[key]
-    if (!entry) return false
+    if (!entry || (replaying && entry.updatedAt > now)) return false
     const readEpIds = cleanIds(entry.readEpIds)
     if (readEpIds) {
       library.progress[key] = {
@@ -376,7 +393,7 @@ export function clearProgress(sourceKey: string, comicId: string) {
         epId: "",
         epTitle: "",
         readEpIds,
-        updatedAt: Date.now(),
+        updatedAt: now,
       }
     } else {
       delete library.progress[key]
@@ -396,9 +413,9 @@ export function dayKey(time: number): string {
 function recordActivity(
   library: Library,
   delta: { chapters: number; pages: number },
-  entry: Omit<Progress, "updatedAt">
+  entry: Omit<Progress, "updatedAt">,
+  now: number
 ): void {
-  const now = Date.now()
   const today = dayKey(now)
   const current = library.activity[today]
   if (!current) {
@@ -441,9 +458,11 @@ function seenCountOf(record: ComicUpdateRecord | undefined): number | undefined 
 }
 
 export function setComicUpdate(record: ComicUpdateRecord): void {
-  mutate(library => {
+  mutate((library, replaying) => {
     const key = keyOf(record.sourceKey, record.comicId)
-    const seen = record.seenChapterCount ?? seenCountOf(library.updates[key]) ?? record.chapterCount
+    const previous = library.updates[key]
+    if (replaying && previous && previous.checkedAt > record.checkedAt) return false
+    const seen = record.seenChapterCount ?? seenCountOf(previous) ?? record.chapterCount
     library.updates[key] = {
       ...record,
       seenChapterCount: record.chapterCount > 0 ? Math.min(seen, record.chapterCount) : seen,
