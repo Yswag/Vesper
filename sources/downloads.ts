@@ -15,7 +15,7 @@ import {
   type OfflineKey,
   type OfflineStatus,
 } from "../engine/offline"
-import { createPageCache } from "../engine/pageimages"
+import { createPageCache, type PageCache } from "../engine/pageimages"
 import * as aidoku from "./aidoku"
 import * as mihon from "./mihon"
 import { imageRetryFor, loadChapterImages } from "./operations"
@@ -59,6 +59,7 @@ interface FinishedTask extends TaskInfo {
 interface Task extends TaskInfo {
   source: InstalledSource
   deps: Required<DownloadDeps>
+  pageCache: PageCache
   state: "queued" | "running"
   chapter: OfflineChapter | null
   closed: boolean
@@ -69,8 +70,6 @@ interface Task extends TaskInfo {
 type AnyTask = Task | FinishedTask
 
 const MAX_PARALLEL = 2
-
-const pageCache = createPageCache()
 
 const tasks = new Map<string, AnyTask>()
 const waiting: Task[] = []
@@ -204,6 +203,7 @@ function comicModuleOf(source: InstalledSource) {
 }
 
 async function fetchPageBytes(
+  pageCache: PageCache,
   source: InstalledSource,
   comicId: string,
   epId: string,
@@ -235,11 +235,16 @@ export function startChapterDownload(
   const finished = new Promise<void>(done => {
     resolve = done
   })
+  const pageCache = createPageCache()
   const task: Task = {
     key,
     source,
     meta,
-    deps: { loadImages: deps.loadImages ?? loadChapterImages, fetchPage: deps.fetchPage ?? fetchPageBytes },
+    deps: {
+      loadImages: deps.loadImages ?? loadChapterImages,
+      fetchPage: deps.fetchPage ?? ((...page) => fetchPageBytes(pageCache, ...page)),
+    },
+    pageCache,
     state: "queued",
     total: 0,
     chapter: null,
@@ -320,6 +325,7 @@ function closeTask(task: Task, error?: string): void {
     const at = waiting.indexOf(task)
     if (at >= 0) waiting.splice(at, 1)
   }
+  task.pageCache.clear()
   if (task.chapter) flushChapter(task.chapter)
   const id = idOf(task.key)
   if (error === undefined) tasks.delete(id)

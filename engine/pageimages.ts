@@ -1,8 +1,8 @@
 import type { AbortSignal } from "scripting"
 
-import { Convert } from "./convert"
 import { formatBytes } from "./format"
-import { fetchProcessedImage, toCacheSpec } from "./imagecache"
+import { isAbortError } from "./http"
+import { fetchProcessedImage, toCacheSpec, type ImageRequestSpec } from "./imagecache"
 import { resolveImageRequest, type SourceCallRetry } from "./images"
 import { log } from "./log"
 
@@ -13,10 +13,6 @@ function labelOf(url: string): string {
   return url.length > 40 ? "…" + url.slice(-40) : url
 }
 
-function keyOf(url: string, modifyImage: string | undefined): string {
-  return Convert.hexEncode(Convert.md5(Convert.encodeUtf8(url + "\n" + (modifyImage ?? ""))))
-}
-
 export interface PageImageRequest {
   sourceKey: string
   imageKey: string
@@ -24,6 +20,10 @@ export interface PageImageRequest {
   epId: string
   comicModule: unknown
   retry?: SourceCallRetry
+}
+
+function identityOf(request: PageImageRequest): string {
+  return JSON.stringify([request.sourceKey, request.comicId, request.epId, request.imageKey])
 }
 
 export interface PageCache {
@@ -36,11 +36,12 @@ export function createPageCache(): PageCache {
   const pages = new Map<string, Uint8Array>()
   let bytesInCache = 0
 
-  const resolved = new Map<string, { key: string; spec: ReturnType<typeof toCacheSpec> }>()
+  const resolved = new Map<string, ImageRequestSpec>()
 
   const inflight = new Map<string, Promise<Uint8Array>>()
 
-  let generation = 0
+  let bytesGeneration = 0
+  let cacheGeneration = 0
 
   function take(key: string): Uint8Array | undefined {
     const hit = pages.get(key)
@@ -71,53 +72,66 @@ export function createPageCache(): PageCache {
     if (inflight.get(key) === task) inflight.delete(key)
   }
 
+  async function resolve(key: string, request: PageImageRequest): Promise<ImageRequestSpec> {
+    const known = resolved.get(key)
+    if (known) {
+      log("debug", "image", `正文略過源解析（同一張圖已解析過）（${labelOf(known.url)}）`)
+      return known
+    }
+    const at = cacheGeneration
+    const spec = toCacheSpec(
+      await resolveImageRequest(
+        request.comicModule,
+        request.imageKey,
+        request.comicId,
+        request.epId,
+        request.retry
+      )
+    )
+    if (at === cacheGeneration) resolved.set(key, spec)
+    return spec
+  }
+
+  async function load(key: string, request: PageImageRequest, signal?: AbortSignal): Promise<Uint8Array> {
+    const cacheAt = cacheGeneration
+    const spec = await resolve(key, request)
+    const bytesAt = bytesGeneration
+    const started = Date.now()
+    try {
+      const bytes = await fetchProcessedImage(spec, request.sourceKey, signal)
+      if (cacheAt === cacheGeneration && bytesAt === bytesGeneration) {
+        keep(key, bytes)
+      } else {
+        log("debug", "image", `正文回來時已被清掉（不回寫）（${labelOf(spec.url)}）`)
+      }
+      log(
+        "debug",
+        "image",
+        `正文冷抓 ${Date.now() - started}ms ${formatBytes(bytes.byteLength)}（${labelOf(spec.url)}）`
+      )
+      return bytes
+    } catch (error) {
+      if (!isAbortError(error) && resolved.get(key) === spec) resolved.delete(key)
+      throw error
+    }
+  }
+
   return {
     async bytes(request, signal) {
-      let known = resolved.get(request.imageKey)
-      if (known) {
-        log("debug", "image", `正文略過源解析（同一張圖已解析過）（${labelOf(known.spec.url)}）`)
-      } else {
-        const spec = toCacheSpec(
-          await resolveImageRequest(
-            request.comicModule,
-            request.imageKey,
-            request.comicId,
-            request.epId,
-            request.retry
-          )
-        )
-        known = { key: keyOf(spec.url, spec.modifyImage), spec }
-        resolved.set(request.imageKey, known)
-      }
-      const { key, spec } = known
-
+      const key = identityOf(request)
       const hit = take(key)
       if (hit) {
-        log("debug", "image", `正文命中記憶體 ${formatBytes(hit.byteLength)}（${labelOf(spec.url)}）`)
+        log("debug", "image", `正文命中記憶體 ${formatBytes(hit.byteLength)}（${labelOf(request.imageKey)}）`)
         return hit
       }
 
       const pending = inflight.get(key)
       if (pending) {
-        log("debug", "image", `正文與進行中的請求共用（${labelOf(spec.url)}）`)
+        log("debug", "image", `正文與進行中的請求共用（${labelOf(request.imageKey)}）`)
         return pending
       }
 
-      const started = Date.now()
-      const at = generation
-      const task = fetchProcessedImage(spec, request.sourceKey, signal).then(bytes => {
-        if (at === generation) {
-          keep(key, bytes)
-        } else {
-          log("debug", "image", `正文回來時已被清掉（不回寫）（${labelOf(spec.url)}）`)
-        }
-        log(
-          "debug",
-          "image",
-          `正文冷抓 ${Date.now() - started}ms ${formatBytes(bytes.byteLength)}（${labelOf(spec.url)}）`
-        )
-        return bytes
-      })
+      const task = load(key, request, signal)
       inflight.set(key, task)
       task.then(
         () => forget(key, task),
@@ -127,7 +141,7 @@ export function createPageCache(): PageCache {
     },
 
     clear() {
-      generation++
+      cacheGeneration++
       pages.clear()
       bytesInCache = 0
       inflight.clear()
@@ -135,7 +149,7 @@ export function createPageCache(): PageCache {
     },
 
     dropBytes() {
-      generation++
+      bytesGeneration++
       pages.clear()
       bytesInCache = 0
     },
