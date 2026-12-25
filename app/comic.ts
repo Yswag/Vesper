@@ -58,7 +58,9 @@ import {
   activeDownloadCount,
   cancelChapterDownload,
   chapterDownloadState,
+  cancelComicDownloads,
   deleteChapterDownload,
+  deleteComicDownloads,
   downloadChapters,
   isActive,
   listDownloads,
@@ -436,7 +438,7 @@ function offlineComics(): OfflineComic[] {
         sourceName: sourceNameOf(chapter.key.sourceKey),
         chapters: 0,
         completed: 0,
-        active: 0,
+        active: activeDownloadCount(chapter.key),
         bytes: 0,
         updatedAt: 0,
       }
@@ -445,7 +447,6 @@ function offlineComics(): OfflineComic[] {
     const status = statusOf(chapter.key)
     group.chapters++
     if (status.state === "done") group.completed++
-    if (isActive(chapterDownloadState(chapter.key).state)) group.active++
     group.bytes += status.bytes
     group.updatedAt = Math.max(group.updatedAt, chapter.updatedAt)
     group.title ??= chapter.comicTitle
@@ -1054,17 +1055,11 @@ export function createComicLibrary(): ComicLibrary {
 
       readerChapters: ref => mergeChapterList(cachedChapterList(ref.sourceKey, ref.comicId), ref.sourceKey, ref.comicId),
 
-      deleteComic: async ref => {
-        for (const row of offlineChapterRows(ref)) await deleteChapterDownload(row.ref)
-      },
+      deleteComic: ref => deleteComicDownloads(ref),
 
       deleteChapter: ref => deleteChapterDownload(ref),
 
-      cancelComic: ref => {
-        for (const row of offlineChapterRows(ref)) {
-          if (isActive(row.state.state)) cancelChapterDownload(row.ref)
-        }
-      },
+      cancelComic: ref => cancelComicDownloads(ref),
 
       comicCount: () => comicCount(),
 

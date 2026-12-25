@@ -475,7 +475,7 @@ export function ComicDetailScreen({
   }
 
   function downloadAll() {
-    const requests = currentGroupChapters.map(chapter => ({ sourceKey, comicId, epId: chapter.id, title: chapter.title }))
+    const requests = pendingAll.map(epId => ({ sourceKey, comicId, epId, title: chaptersById.get(epId)?.title }))
     if (requests.length > 0) void library.download(requests, downloadMeta)
   }
 
