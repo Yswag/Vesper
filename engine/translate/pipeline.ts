@@ -5,7 +5,7 @@ import { speechBlocks, type RecognizedPage, type SpeechBlock } from "./layout"
 import { translateModels } from "./models"
 import { placeBlocks, type BlockPlacement, type PlacementFrame, type TranslatedBlock } from "./placement"
 import { createPageRecognizer, type PageRecognizer } from "./recognizer"
-import { createResultStore, translationKey, type PageKey, type ResultStore, type StoredTranslation } from "./store"
+import { translateResults, translationKey, type PageKey, type ResultStore, type StoredTranslation } from "./store"
 import { createTranslator, type PageTranslator, type TranslationBackend } from "./translators"
 
 export interface TranslatedPage {
@@ -43,7 +43,7 @@ function matches(stored: StoredTranslation, source: string[]): boolean {
 
 export function createPagePipeline({
   recognizer = createPageRecognizer({ models: translateModels }),
-  store = createResultStore(),
+  store = translateResults,
   translatorOf = createTranslator,
 }: PagePipelineOptions = {}): PagePipeline {
   const translating: Map<string, Promise<string[]>> = new Map()

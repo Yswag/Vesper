@@ -1,3 +1,4 @@
+import { translateModels } from "./models"
 import type { PagePipeline, TranslatedPage, TranslateRequest } from "./pipeline"
 
 export { AiTranslationError } from "./errors"
@@ -30,4 +31,19 @@ export async function translatePage(request: TranslateRequest): Promise<Translat
 export async function disposeTranslateEngine(): Promise<void> {
   const pipeline: PagePipeline | null = await (loading?.catch(() => null) ?? null)
   await pipeline?.dispose()
+}
+
+export async function removeTranslateModels(): Promise<void> {
+  await disposeTranslateEngine()
+  await translateModels.remove()
+}
+
+export async function translateResultBytes(): Promise<number> {
+  const { translateResults } = await import("./store")
+  return translateResults.usage()
+}
+
+export async function clearTranslateResults(): Promise<void> {
+  const { translateResults } = await import("./store")
+  translateResults.clear()
 }

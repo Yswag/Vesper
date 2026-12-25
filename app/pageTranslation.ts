@@ -252,7 +252,8 @@ export function createPageTranslations({
       if (!enabled) return { kind: "off" }
       const state: ModelState = models.state()
       if (state.kind === "downloading") return { kind: "downloading", progress: state.bytes / state.total }
-      if (state.kind !== "ready") return { kind: "failed" }
+      if (state.kind === "missing") return { kind: "off" }
+      if (state.kind === "failed") return { kind: "failed" }
       return wanted.length > 0 && entryOf(wanted[0])?.kind === "failed" ? { kind: "failed" } : { kind: "on" }
     },
     pageOf(session: ChapterSession, index: number): TranslatedPage | null {
@@ -261,7 +262,7 @@ export function createPageTranslations({
     },
     subscribe: changes.subscribe,
     enable(): void {
-      if (enabled || !allowed) return
+      if (!allowed || (enabled && models.state().kind !== "missing")) return
       enabled = true
       retryAi()
       setTranslateEnabled(scope, true)

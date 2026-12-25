@@ -23,6 +23,7 @@ import { clearImageCache, getCacheStats } from "../../engine/imagecache"
 import { pageCacheUsage } from "../../engine/pagecache"
 import { clearSourceIconCache } from "../../engine/sourceicons"
 import { formatBytes } from "../../engine/format"
+import { translateModels, translateResultBytes } from "../../engine/translate/index"
 import { LOCALE_IDS, subscribe as subscribeLocale, t } from "../../i18n"
 import { allSources, reloadRegistry, subscribeSources } from "../../sources/registry"
 import { listDownloads, subscribeDownloads } from "../../sources/downloads"
@@ -45,11 +46,14 @@ export function SettingsScreen() {
   const [cacheStats, setCacheStats] = useState<{ count: number; totalBytes: number } | null>(null)
   const [pageStats, setPageStats] = useState<{ chapters: number; bytes: number } | null>(null)
 
+  const [translationBytes, setTranslationBytes] = useState<number | null>(null)
+
   useEffect(() => {
     reloadRegistry()
     refresh()
     void getCacheStats().then(setCacheStats)
     void pageCacheUsage().then(setPageStats)
+    void translateResultBytes().then(setTranslationBytes)
   }, [])
 
   const installed = allSources().length
@@ -62,9 +66,9 @@ export function SettingsScreen() {
       : undefined
 
   const cacheDetail =
-    cacheStats === null || pageStats === null
+    cacheStats === null || pageStats === null || translationBytes === null
       ? undefined
-      : formatBytes(cacheStats.totalBytes + pageStats.bytes)
+      : formatBytes(cacheStats.totalBytes + pageStats.bytes + translationBytes + translateModels.installedBytes())
 
   return (
     <PageScroll title={t("settings.root.title")} leading={ExitToolbar}>

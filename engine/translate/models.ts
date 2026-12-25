@@ -19,11 +19,12 @@ export type ModelState =
 
 export interface ModelStore {
   readonly totalBytes: number
+  installedBytes(): number
   state(): ModelState
   subscribe(listener: () => void): () => void
   download(): Promise<boolean>
   cancel(): void
-  remove(): void
+  remove(): Promise<void>
   verifiedPaths(): Record<ModelRole, string>
 }
 
@@ -185,8 +186,15 @@ export function createModelStore(options: ModelStoreOptions): ModelStore {
     }
   }
 
+  function cancel(): void {
+    if (!running) return
+    cancelled = true
+    void queue?.cancelAll().catch((error: unknown) => log("warning", "translate", "取消下載失敗", error))
+  }
+
   return {
     totalBytes: total,
+    installedBytes: () => files.reduce((sum, file) => sum + Math.max(0, sizeOf(pathOf(file))), 0),
     state(): ModelState {
       if (progress) return { kind: "downloading", bytes: progress.bytes, total }
       if (files.every(isPresent)) return { kind: "ready" }
@@ -200,13 +208,10 @@ export function createModelStore(options: ModelStoreOptions): ModelStore {
       })
       return running
     },
-    cancel(): void {
-      if (!running) return
-      cancelled = true
-      void queue?.cancelAll().catch((error: unknown) => log("warning", "translate", "取消下載失敗", error))
-    },
-    remove(): void {
-      if (running) throw new Error("模型下載中，不能刪除")
+    cancel,
+    async remove(): Promise<void> {
+      cancel()
+      await running
       verified.clear()
       failure = null
       remove(directory)

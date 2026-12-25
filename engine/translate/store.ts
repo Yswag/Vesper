@@ -1,5 +1,5 @@
 import type { LocaleId } from "../../i18n"
-import { appDataRoot, ensureDir, join } from "../fs"
+import { appDataRoot, ensureDir, exists, join, remove } from "../fs"
 import { log } from "../log"
 import type { RecognizedPage } from "./layout"
 import { MODEL_VERSION } from "./models"
@@ -21,11 +21,12 @@ export interface ResultStore {
   saveRecognition(page: PageKey, result: RecognizedPage): Promise<void>
   translation(page: PageKey, backend: string, target: LocaleId): Promise<StoredTranslation | null>
   saveTranslation(page: PageKey, backend: string, target: LocaleId, result: StoredTranslation): Promise<void>
-  clear(): Promise<void>
+  usage(): Promise<number>
+  clear(): void
 }
 
 export interface ResultStoreOptions {
-  open?: () => SQLite.Database
+  path?: string
   maxBytes?: number
 }
 
@@ -55,19 +56,17 @@ export function translationKey(page: PageKey, backend: string, target: LocaleId)
   return JSON.stringify(["translation", recognitionKey(page), backend, target])
 }
 
-function openDefault(): SQLite.Database {
-  const directory: string = join(appDataRoot(), "cache")
-  ensureDir(directory)
-  return SQLite.open(join(directory, "translate.sqlite"))
-}
-
-export function createResultStore({ open = openDefault, maxBytes = MAX_BYTES }: ResultStoreOptions = {}): ResultStore {
+export function createResultStore({
+  path = join(appDataRoot(), "cache", "translate.sqlite"),
+  maxBytes = MAX_BYTES,
+}: ResultStoreOptions = {}): ResultStore {
   let ready: Promise<SQLite.Database> | null = null
   let lastUse: number = 0
 
   function database(): Promise<SQLite.Database> {
     ready ??= (async () => {
-      const opened: SQLite.Database = open()
+      ensureDir(path.replace(/\/[^/]*$/, ""))
+      const opened: SQLite.Database = SQLite.open(path)
       await opened.execute(CREATE_TABLE)
       return opened
     })()
@@ -80,6 +79,11 @@ export function createResultStore({ open = openDefault, maxBytes = MAX_BYTES }: 
   function nextUse(): number {
     lastUse = Math.max(Date.now(), lastUse + 1)
     return lastUse
+  }
+
+  async function storedBytes(db: SQLite.Database): Promise<number> {
+    const [usage] = await db.fetchAll<{ total: number | null }>("SELECT SUM(bytes) AS total FROM results")
+    return usage?.total ?? 0
   }
 
   async function read<T>(key: string): Promise<T | null> {
@@ -107,8 +111,7 @@ export function createResultStore({ open = openDefault, maxBytes = MAX_BYTES }: 
         bytes,
         nextUse(),
       ])
-      const [usage] = await db.fetchAll<{ total: number }>("SELECT SUM(bytes) AS total FROM results")
-      if (usage.total > maxBytes) await db.execute(TRIM, [Math.floor(maxBytes * TRIM_RATIO)])
+      if ((await storedBytes(db)) > maxBytes) await db.execute(TRIM, [Math.floor(maxBytes * TRIM_RATIO)])
     } catch (error: unknown) {
       log("warning", "translate", "寫入翻譯存檔失敗", error)
     }
@@ -119,9 +122,22 @@ export function createResultStore({ open = openDefault, maxBytes = MAX_BYTES }: 
     saveRecognition: (page, result) => write(recognitionKey(page), result),
     translation: (page, backend, target) => read<StoredTranslation>(translationKey(page, backend, target)),
     saveTranslation: (page, backend, target, result) => write(translationKey(page, backend, target), result),
-    async clear(): Promise<void> {
-      const db: SQLite.Database = await database()
-      await db.execute("DELETE FROM results")
+    async usage(): Promise<number> {
+      if (!exists(path)) return 0
+      try {
+        return await storedBytes(await database())
+      } catch (error: unknown) {
+        log("warning", "translate", "讀不到翻譯存檔大小", error)
+        return 0
+      }
+    },
+    clear(): void {
+      ready = null
+      for (const suffix of ["", "-journal", "-wal", "-shm"]) {
+        if (exists(path + suffix)) remove(path + suffix)
+      }
     },
   }
 }
+
+export const translateResults: ResultStore = createResultStore()

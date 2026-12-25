@@ -22,6 +22,7 @@ import { clearImageCache, getCacheStats } from "../../engine/imagecache"
 import { clearPageCache, pageCacheUsage, sweepPageCache } from "../../engine/pagecache"
 import { useSubscription } from "../../app/useSubscription"
 import { subscribe as subscribeLocale, t } from "../../i18n"
+import { TranslateStorageGroup } from "./TranslateStorageGroup"
 
 export function ImageCacheSettingsScreen() {
   useSubscription(subscribeLocale)
@@ -186,6 +187,8 @@ export function ImageCacheSettingsScreen() {
           onTap={() => void handleClearPages()}
         />
       </CardGroup>
+
+      <TranslateStorageGroup />
     </PageScroll>
   )
 }

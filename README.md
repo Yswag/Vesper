@@ -11,6 +11,7 @@
   - 末頁邊緣拉動（Overscroll）無縫進入下一話。
   - 整合式目錄抽屜、閱讀進度記憶與分頁預取。
   - 內建 ACNet ONNX 超解析度畫面增強（具備 LRU 記憶體控制）。
+- **漫畫翻譯**（需要 Scripting Pro）：在裝置上辨識日文對白與旁白，譯文疊在原位置；可選系統翻譯或 Scripting 裡設定好的 AI 模型（只送出文字，不送圖片）。
 - **書架與歷史**：收藏清單、續讀卡片、閱讀歷史精確記錄至章節與頁碼。
 - **離線閱讀**：支援章節批量下載、離線閱讀與儲存空間管理。
 - **社群與帳號**：支援源端留言瀏覽，提供帳密、Cookie 與網頁登入方式（憑證安全存於 Keychain）。
@@ -22,6 +23,13 @@
 2. 至 **設定 → 漫畫源 → 源倉庫** 新增索引並安裝漫畫源：
    - 社群索引：`https://raw.githubusercontent.com/venera-app/venera-configs/main/index.json`
 3. 安裝完成後即可在**瀏覽**或**搜尋**中開始閱讀。
+
+## 翻譯模型
+
+第一次使用翻譯時會從本倉庫的 [ocr-models-v1](https://github.com/Yswag/Vesper/releases/tag/ocr-models-v1) 下載（約 34 MB），來源皆以 Apache-2.0 授權：
+
+- 對話框偵測：[ogkalu/comic-text-and-bubble-detector](https://huggingface.co/ogkalu/comic-text-and-bubble-detector)
+- 文字偵測與辨識：[ogkalu/ppocr-v6-onnx](https://huggingface.co/ogkalu/ppocr-v6-onnx)
 
 ## 感謝
 
