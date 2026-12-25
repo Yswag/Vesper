@@ -11,7 +11,7 @@
   - 末頁邊緣拉動（Overscroll）無縫進入下一話。
   - 整合式目錄抽屜、閱讀進度記憶與分頁預取。
   - 內建 ACNet ONNX 超解析度畫面增強（具備 LRU 記憶體控制）。
-- **漫畫翻譯**（需要 Scripting Pro）：在裝置上辨識日文對白與旁白，譯文疊在原位置；可選系統翻譯或 Scripting 裡設定好的 AI 模型（只送出文字，不送圖片）。
+- **漫畫翻譯**（需要 Scripting Pro）：在裝置上辨識日文、英文、韓文的對白與旁白，譯文疊在原位置；可選系統翻譯或 Scripting 裡設定好的 AI 模型（只送出文字，不送圖片）。
 - **書架與歷史**：收藏清單、續讀卡片、閱讀歷史精確記錄至章節與頁碼。
 - **離線閱讀**：支援章節批量下載、離線閱讀與儲存空間管理。
 - **社群與帳號**：支援源端留言瀏覽，提供帳密、Cookie 與網頁登入方式（憑證安全存於 Keychain）。
@@ -26,10 +26,11 @@
 
 ## 翻譯模型
 
-第一次使用翻譯時會從本倉庫的 [ocr-models-v1](https://github.com/Yswag/Vesper/releases/tag/ocr-models-v1) 下載（約 34 MB），來源皆以 Apache-2.0 授權：
+第一次使用翻譯時會從本倉庫的 [ocr-models-v1](https://github.com/Yswag/Vesper/releases/tag/ocr-models-v1) 下載（日文、英文約 34 MB；韓文約 28 MB，與前者共用約 13 MB），來源皆以 Apache-2.0 授權：
 
 - 對話框偵測：[ogkalu/comic-text-and-bubble-detector](https://huggingface.co/ogkalu/comic-text-and-bubble-detector)
-- 文字偵測與辨識：[ogkalu/ppocr-v6-onnx](https://huggingface.co/ogkalu/ppocr-v6-onnx)
+- 文字偵測、日文與英文辨識：[ogkalu/ppocr-v6-onnx](https://huggingface.co/ogkalu/ppocr-v6-onnx)
+- 韓文辨識：[atonlee/Qota-OCR](https://huggingface.co/atonlee/Qota-OCR)
 
 ## 感謝
 

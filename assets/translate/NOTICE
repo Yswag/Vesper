@@ -20,3 +20,17 @@ manga_rec_v0.2.onnx
   Revision: 1b57232dee03cd997220c7ac8bc86cba162a17b8
   Size:     21167540
   SHA-256:  de12c84c63e62c80339e882e675983d886670dcb6f0147e1ed041afd6fa81888
+
+qota_ocr_int8.onnx (renamed)
+  Source:   https://huggingface.co/atonlee/Qota-OCR (onnx/model_int8.onnx)
+  Revision: b3e644a61b307b55d82839016576cbee03670d58
+  Size:     15330687
+  SHA-256:  60f566fd5278cef46f22d8a732926f790dae66f6748b2342b28403dfb6a1b38a
+
+dict-ko.txt
+  Extracted from character_list in preprocessor_config.json of Qota-OCR at the
+  same revision, one character per line, without the blank and space entries.
+
+Qota-OCR data attribution (from its model card)
+  This model used datasets from The Open AI Dataset Project (AI-Hub, S. Korea).
+  All data information can be accessed through AI-Hub (www.aihub.or.kr).

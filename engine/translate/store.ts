@@ -1,6 +1,7 @@
 import type { LocaleId } from "../../i18n"
 import { appDataRoot, ensureDir, exists, join, remove } from "../fs"
 import { log } from "../log"
+import type { SourceLanguage } from "./language"
 import type { RecognizedPage } from "./layout"
 import { MODEL_VERSION } from "./models"
 
@@ -9,6 +10,7 @@ export interface PageKey {
   comicId: string
   epId: string
   imageKey: string
+  language: SourceLanguage
 }
 
 export interface StoredTranslation {
@@ -47,6 +49,7 @@ export function recognitionKey(page: PageKey): string {
     page.comicId,
     page.epId,
     page.imageKey,
+    page.language,
     MODEL_VERSION,
     RECOGNIZER_VERSION,
   ])

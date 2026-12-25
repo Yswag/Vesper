@@ -11,12 +11,20 @@ import {
   type AiModel,
   type ModelState,
   type ModelStore,
+  type SourceLanguage,
   type TranslatedPage,
   type TranslateRequest,
   type TranslationBackend,
 } from "../engine/translate/index"
 import { getLocale, type LocaleId } from "../i18n"
-import { isTranslateEnabled, setTranslateEnabled, type ReaderScope } from "../library/readerSettings"
+import {
+  getTranslateLanguage,
+  isTranslateEnabled,
+  setTranslateEnabled,
+  setTranslateLanguage,
+  type ReaderScope,
+} from "../library/readerSettings"
+import { automaticLanguage } from "./comicLanguage"
 import { activeAiModel, subscribeTranslateSetting } from "./translateSetting"
 
 export type TranslationStatus =
@@ -25,8 +33,15 @@ export type TranslationStatus =
   | { kind: "downloading"; progress: number }
   | { kind: "failed" }
 
+export interface LanguageChoice {
+  chosen: SourceLanguage | null
+  automatic: SourceLanguage
+}
+
 export interface PageTranslations {
   status(): TranslationStatus
+  language(): LanguageChoice
+  chooseLanguage(language: SourceLanguage | null): void
   pageOf(session: ChapterSession, index: number): TranslatedPage | null
   subscribe(listener: () => void): () => void
   enable(): void
@@ -44,6 +59,7 @@ export interface PageTranslationsOptions {
   onFallback?: () => void
   aiModel?: () => AiModel | null
   subscribeEngine?: (listener: () => void) => () => void
+  automatic?: SourceLanguage
   models?: ModelStore
   allowed?: boolean
   translate?: (request: TranslateRequest) => Promise<TranslatedPage | null>
@@ -68,6 +84,7 @@ export function createPageTranslations({
   onFallback,
   aiModel = activeAiModel,
   subscribeEngine = subscribeTranslateSetting,
+  automatic = automaticLanguage(scope.sourceKey),
   models = translateModels,
   allowed = hasPro(),
   translate = translatePage,
@@ -78,6 +95,7 @@ export function createPageTranslations({
   const changes: Emitter = createEmitter()
   const entries: WeakMap<ChapterSession, Map<string, Entry>> = new WeakMap()
   let enabled: boolean = allowed && isTranslateEnabled(scope)
+  let chosen: SourceLanguage | null = getTranslateLanguage(scope)
   let used: boolean = false
   let disposed: boolean = false
   let running: boolean = false
@@ -89,7 +107,9 @@ export function createPageTranslations({
   let abandonable: { isCancelled: () => boolean; abandon: () => void } | null = null
 
   const engineKey = (): string => JSON.stringify(aiModel())
-  const keyOf = (index: number): string => `${target()}|${engineKey()}|${index}`
+  const language = (): SourceLanguage => chosen ?? automatic
+  const modelState = (): ModelState => models.state(language())
+  const keyOf = (index: number): string => `${language()}|${target()}|${engineKey()}|${index}`
 
   function entryOf({ session, index }: Target): Entry | undefined {
     const entry: Entry | undefined = entries.get(session)?.get(keyOf(index))
@@ -130,7 +150,7 @@ export function createPageTranslations({
   }
 
   function nextTarget(): Target | null {
-    if (disposed || !enabled || models.state().kind !== "ready") return null
+    if (disposed || !enabled || modelState().kind !== "ready") return null
     const next: Target | undefined = wanted.find(item => !entryOf(item))
     if (!next) return null
     if (availableMemory() < MEMORY_HEADROOM_BYTES) {
@@ -142,6 +162,7 @@ export function createPageTranslations({
 
   async function run(item: Target): Promise<void> {
     const { session, index } = item
+    const from: SourceLanguage = language()
     const locale: LocaleId = target()
     const engine: string = engineKey()
     const model: AiModel | null = aiDown ? null : aiModel()
@@ -149,6 +170,7 @@ export function createPageTranslations({
     const isCancelled = (): boolean =>
       disposed ||
       !enabled ||
+      language() !== from ||
       target() !== locale ||
       engineKey() !== engine ||
       attempt !== startedIn ||
@@ -158,7 +180,7 @@ export function createPageTranslations({
     const { sourceKey, comicId, epId } = session.ref
     const request = (backend: TranslationBackend): Promise<TranslatedPage | null> =>
       translate({
-        page: { sourceKey, comicId, epId, imageKey: session.imageKey(index) },
+        page: { sourceKey, comicId, epId, imageKey: session.imageKey(index), language: from },
         loadImage: async () => {
           const data: Data | null = Data.fromUint8Array(await session.pageImage(index))
           if (!data) throw new Error(`第 ${index + 1} 頁無法轉成 Data`)
@@ -213,13 +235,15 @@ export function createPageTranslations({
   }
 
   async function downloadModels(): Promise<void> {
-    const ready: boolean = await models.download()
-    if (!ready && models.state().kind === "missing" && !disposed) disable()
+    const wantedLanguage: SourceLanguage = language()
+    const ready: boolean = await models.download(wantedLanguage)
+    if (ready || disposed || language() !== wantedLanguage) return
+    if (modelState().kind === "missing") disable()
   }
 
   function begin(): void {
     changes.emit()
-    if (models.state().kind === "ready") void pump()
+    if (modelState().kind === "ready") void pump()
     else void downloadModels()
   }
 
@@ -250,11 +274,21 @@ export function createPageTranslations({
   return {
     status(): TranslationStatus {
       if (!enabled) return { kind: "off" }
-      const state: ModelState = models.state()
+      const state: ModelState = modelState()
       if (state.kind === "downloading") return { kind: "downloading", progress: state.bytes / state.total }
       if (state.kind === "missing") return { kind: "off" }
       if (state.kind === "failed") return { kind: "failed" }
       return wanted.length > 0 && entryOf(wanted[0])?.kind === "failed" ? { kind: "failed" } : { kind: "on" }
+    },
+    language: () => ({ chosen, automatic }),
+    chooseLanguage(next: SourceLanguage | null): void {
+      if (next === chosen) return
+      const before: SourceLanguage = language()
+      chosen = next
+      setTranslateLanguage(scope, next)
+      if (language() !== before) models.cancel()
+      changes.emit()
+      refresh()
     },
     pageOf(session: ChapterSession, index: number): TranslatedPage | null {
       const entry: Entry | undefined = enabled ? entryOf({ session, index }) : undefined
@@ -262,7 +296,8 @@ export function createPageTranslations({
     },
     subscribe: changes.subscribe,
     enable(): void {
-      if (!allowed || (enabled && models.state().kind !== "missing")) return
+      const { kind } = modelState()
+      if (!allowed || (enabled && (kind === "ready" || kind === "downloading"))) return
       enabled = true
       retryAi()
       setTranslateEnabled(scope, true)

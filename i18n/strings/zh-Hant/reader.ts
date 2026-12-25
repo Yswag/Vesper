@@ -46,6 +46,8 @@ export default {
   translateRequiresPro: "翻譯需要 Scripting Pro",
   translate: "翻譯",
   translateLive: "即時翻譯",
+  translateSource: "原文：{name}",
+  translateSourceAuto: "自動（{name}）",
   translateFailed: "翻譯失敗",
   translateFallback: "AI 無法使用，已改用系統翻譯",
   translateEngineSystem: "系統翻譯",

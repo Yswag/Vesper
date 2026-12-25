@@ -24,7 +24,7 @@ const MAX_PAGE_RATIO = 2.2;
 const MEAN = [0.406, 0.456, 0.485];
 const STD = [0.225, 0.224, 0.229];
 
-let regionModel, lineModel, textModel, charset;
+let regionModel, lineModel, textModel, charset, readsVertical;
 
 window.cancelRun = false;
 
@@ -146,7 +146,7 @@ async function findLines(page) {
 }
 
 function isVertical(box) {
-  return box.height > box.width * VERTICAL_RATIO;
+  return readsVertical && box.height > box.width * VERTICAL_RATIO;
 }
 
 function cropLine(page, box) {
@@ -268,8 +268,9 @@ function holdsCenter(outer, inner) {
   return x >= outer.x && x <= outer.x + outer.width && y >= outer.y && y <= outer.y + outer.height;
 }
 
-window.recognizePage = async url => {
+window.recognizePage = async (url, vertical) => {
   window.cancelRun = false;
+  readsVertical = vertical;
   const image = new Image();
   image.src = url;
   await image.decode();

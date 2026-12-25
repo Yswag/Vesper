@@ -1,12 +1,12 @@
 import { Button, Circle, Divider, HStack, Image, Menu, ZStack, useEffect, useState } from "scripting"
 
-import type { PageTranslations, TranslationStatus } from "../app/pageTranslation"
+import type { LanguageChoice, PageTranslations, TranslationStatus } from "../app/pageTranslation"
 import { useTint } from "../app/theme"
 import { fill } from "../design/tokens"
 import { formatBytes } from "../engine/format"
 import { hasPro } from "../engine/pro"
-import { translateModels } from "../engine/translate/index"
-import { t } from "../i18n"
+import { SOURCE_LANGUAGES, translateModels, type SourceLanguage } from "../engine/translate/index"
+import { getLocale, t } from "../i18n"
 import { useTranslateEngine, type TranslateEngineControl } from "./useTranslateEngine"
 
 const HIT_SIZE = 44
@@ -54,38 +54,88 @@ function statusLabel({ kind }: TranslationStatus): string {
   return kind === "failed" ? t("reader.translateFailed") : t("reader.translate")
 }
 
-async function confirmEnable(): Promise<boolean> {
-  if (!hasPro()) {
-    await Dialog.alert({ message: t("reader.translateRequiresPro") })
-    return false
-  }
-  if (translateModels.state().kind === "ready") return true
+function languageName(language: SourceLanguage): string {
+  return new Intl.DisplayNames([getLocale()], { type: "language" }).of(language) ?? language
+}
+
+const isReady = (language: SourceLanguage): boolean => translateModels.state(language).kind === "ready"
+
+async function confirmDownload(language: SourceLanguage): Promise<boolean> {
+  if (isReady(language)) return true
   return await Dialog.confirm({
     title: t("reader.translateDownloadTitle"),
-    message: t("reader.translateDownloadSize", { size: formatBytes(translateModels.totalBytes) }),
+    message: t("reader.translateDownloadSize", { size: formatBytes(translateModels.missingBytes(language)) }),
     confirmLabel: t("reader.translateDownload"),
     cancelLabel: t("common.cancel"),
   })
 }
 
+async function confirmEnable(language: SourceLanguage): Promise<boolean> {
+  if (hasPro()) return await confirmDownload(language)
+  await Dialog.alert({ message: t("reader.translateRequiresPro") })
+  return false
+}
+
 const dismissWhen = (dismisses: boolean): "automatic" | "disabled" => (dismisses ? "automatic" : "disabled")
 const checkmark = (checked: boolean): string | undefined => (checked ? "checkmark" : undefined)
 
+function LanguageMenu({ choice, asksFirst, onChoose }: {
+  choice: LanguageChoice
+  asksFirst: (language: SourceLanguage) => boolean
+  onChoose: (language: SourceLanguage | null) => void
+}) {
+  const { chosen, automatic } = choice
+  return (
+    <Menu title={t("reader.translateSource", { name: languageName(chosen ?? automatic) })}>
+      <Button
+        title={t("reader.translateSourceAuto", { name: languageName(automatic) })}
+        systemImage={checkmark(chosen === null)}
+        menuActionDismissBehavior={dismissWhen(asksFirst(automatic))}
+        action={() => onChoose(null)}
+      />
+      {SOURCE_LANGUAGES.map(language => (
+        <Button
+          key={language}
+          title={languageName(language)}
+          systemImage={checkmark(chosen === language)}
+          menuActionDismissBehavior={dismissWhen(asksFirst(language))}
+          action={() => onChoose(language)}
+        />
+      ))}
+    </Menu>
+  )
+}
+
+interface View {
+  status: TranslationStatus
+  choice: LanguageChoice
+}
+
 export function ReaderTranslateButton({ translations }: { translations: PageTranslations }) {
-  const [status, setStatus] = useState<TranslationStatus>(() => translations.status())
+  const read = (): View => ({ status: translations.status(), choice: translations.language() })
+  const [{ status, choice }, setView] = useState<View>(read)
   const control: TranslateEngineControl = useTranslateEngine()
   useEffect(() => {
-    const sync = (): void => setStatus(translations.status())
+    const sync = (): void => setView(read())
     sync()
     return translations.subscribe(sync)
   }, [translations])
 
   const off: boolean = status.kind === "off"
   const ai: boolean = control.engine === "ai"
-  const asksFirst: boolean = off && (!hasPro() || translateModels.state().kind !== "ready")
+  const language: SourceLanguage = choice.chosen ?? choice.automatic
+  const asksFirst: boolean = off && (!hasPro() || !isReady(language))
+  const needsDownload = (next: SourceLanguage): boolean => !off && next !== language && !isReady(next)
   const toggle = async (): Promise<void> => {
     if (!off) translations.disable()
-    else if (await confirmEnable()) translations.enable()
+    else if (await confirmEnable(language)) translations.enable()
+  }
+  const chooseLanguage = async (next: SourceLanguage | null): Promise<void> => {
+    const wanted: SourceLanguage = next ?? choice.automatic
+    const downloads: boolean = needsDownload(wanted)
+    if (downloads && !(await confirmDownload(wanted))) return
+    translations.chooseLanguage(next)
+    if (downloads) translations.enable()
   }
 
   return (
@@ -103,6 +153,9 @@ export function ReaderTranslateButton({ translations }: { translations: PageTran
           action={() => void toggle()}
         />
       )}
+      {hasPro() ? (
+        <LanguageMenu choice={choice} asksFirst={needsDownload} onChoose={next => void chooseLanguage(next)} />
+      ) : null}
       {hasPro() ? <Divider /> : null}
       {hasPro() ? (
         <Button

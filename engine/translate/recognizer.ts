@@ -4,11 +4,12 @@ import { join } from "../fs"
 import { log } from "../log"
 import { ortRuntimeFiles } from "../ortRuntime"
 import { ProRequiredError, requirePro } from "../pro"
+import type { SourceLanguage } from "./language"
 import type { RecognizedPage } from "./layout"
 import { ModelsMissingError, type ModelRole, type ModelStore } from "./models"
 
 export interface PageRecognizer {
-  recognize(image: Data, isCancelled?: () => boolean): Promise<RecognizedPage | null>
+  recognize(image: Data, language: SourceLanguage, isCancelled?: () => boolean): Promise<RecognizedPage | null>
   dispose(): Promise<void>
 }
 
@@ -25,18 +26,20 @@ interface Asset {
 }
 
 interface Session {
+  dictionary: string
   server: HttpServer
   view: WebViewController
 }
 
 const PAGE_ROUTE = "/page"
 const CANCEL_POLL_MS = 100
+const DICTIONARIES: Record<SourceLanguage, string> = { ja: "dict.txt", en: "dict.txt", ko: "dict-ko.txt" }
 
-function assetsOf(models: Record<ModelRole, string>): Asset[] {
+function assetsOf(models: Record<ModelRole, string>, dictionary: string): Asset[] {
   const own: string = join(Script.directory, "assets/translate")
   return [
     { route: "/", path: join(own, "ocr.html"), type: "text/html; charset=utf-8" },
-    { route: "/dict.txt", path: join(own, "dict.txt"), type: "text/plain; charset=utf-8" },
+    { route: "/dict.txt", path: join(own, dictionary), type: "text/plain; charset=utf-8" },
     ...ortRuntimeFiles().map((file): Asset => ({ ...file, gzip: true })),
     ...Object.entries(models).map(([role, path]): Asset => ({
       route: `/models/${role}`,
@@ -86,9 +89,10 @@ export function createPageRecognizer({
     closing?.server.stop()
   }
 
-  async function open(): Promise<Session> {
+  async function open(language: SourceLanguage): Promise<Session> {
     requireAccess()
-    const assets: Asset[] = assetsOf(models.verifiedPaths())
+    const dictionary: string = DICTIONARIES[language]
+    const assets: Asset[] = assetsOf(models.verifiedPaths(language), dictionary)
     const server: HttpServer = new HttpServer()
     for (const asset of assets) {
       server.registerHandler(asset.route, () => respond(FileManager.readAsDataSync(asset.path), asset.type, asset.gzip))
@@ -99,15 +103,20 @@ export function createPageRecognizer({
     const failure: string | null | undefined = server.start({ port: 0 })
     if (failure) throw new Error(`HttpServer start failed: ${failure}`)
     const view: WebViewController = new WebViewController({ ephemeral: true })
-    session = { server, view }
+    session = { dictionary, server, view }
     await view.loadURL(`http://127.0.0.1:${server.port}/`)
     await view.waitForLoad()
     await view.evaluateJavaScript("return window.initEngine()")
     return session
   }
 
-  async function run(image: Data, isCancelled: () => boolean): Promise<RecognizedPage | null> {
-    const { view } = session ?? (await open())
+  async function run(
+    image: Data,
+    language: SourceLanguage,
+    isCancelled: () => boolean
+  ): Promise<RecognizedPage | null> {
+    if (session?.dictionary !== DICTIONARIES[language]) close()
+    const { view } = session ?? (await open(language))
     if (isCancelled()) return null
     activeImage = image
     let cancelSent: boolean = false
@@ -117,7 +126,8 @@ export function createPageRecognizer({
       void view.evaluateJavaScript("window.cancelRun = true; return true").catch(() => undefined)
     }, CANCEL_POLL_MS)
     try {
-      const raw: string = await view.evaluateJavaScript(`return window.recognizePage("${PAGE_ROUTE}?${++requestId}")`)
+      const url: string = `${PAGE_ROUTE}?${++requestId}`
+      const raw: string = await view.evaluateJavaScript(`return window.recognizePage("${url}", ${language === "ja"})`)
       return JSON.parse(raw) as RecognizedPage | null
     } finally {
       clearInterval(poll)
@@ -126,11 +136,15 @@ export function createPageRecognizer({
   }
 
   return {
-    recognize(image: Data, isCancelled: () => boolean = () => false): Promise<RecognizedPage | null> {
+    recognize(
+      image: Data,
+      language: SourceLanguage,
+      isCancelled: () => boolean = () => false
+    ): Promise<RecognizedPage | null> {
       return enqueue(async () => {
         if (isCancelled()) return null
         try {
-          return await run(image, isCancelled)
+          return await run(image, language, isCancelled)
         } catch (error: unknown) {
           close()
           if (isPermanent(error)) throw error
@@ -138,7 +152,7 @@ export function createPageRecognizer({
           log("warning", "translate", "辨識出錯，重建引擎再試", error)
         }
         try {
-          return await run(image, isCancelled)
+          return await run(image, language, isCancelled)
         } catch (error: unknown) {
           close()
           throw error

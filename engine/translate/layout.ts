@@ -1,3 +1,5 @@
+import type { SourceLanguage } from "./language"
+
 export interface Box {
   x: number
   y: number
@@ -44,7 +46,12 @@ export const MIN_FONT = 6
 export const MAX_FONT = 22
 const READABLE = /[\p{L}\p{N}]/u
 const KANA_ONLY = /^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u
-const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u
+const NARRATION: Record<SourceLanguage, RegExp> = {
+  ja: /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u,
+  en: /^(?!.*(?:https?:|www\.|\.(?:com|net|org|to|io|me)\b)).*\p{Script=Latin}/iu,
+  ko: /\p{Script=Hangul}/u,
+}
+const LINE_SEPARATOR: Record<SourceLanguage, string> = { ja: "", en: " ", ko: " " }
 
 function right(box: Box): number {
   return box.x + box.width
@@ -135,8 +142,8 @@ function clusterBy(lines: RecognizedLine[], start: (box: Box) => number, size: (
   return groups
 }
 
-function readingOrder(lines: RecognizedLine[]): RecognizedLine[] {
-  if (isVertical(lines)) {
+function readingOrder(lines: RecognizedLine[], vertical: boolean): RecognizedLine[] {
+  if (vertical) {
     return clusterBy(lines, box => box.x, box => box.width)
       .sort((a, b) => b[0].box.x - a[0].box.x)
       .flatMap(column => column.sort((a, b) => a.box.y - b.box.y))
@@ -150,7 +157,7 @@ function largest(lines: RecognizedLine[]): RecognizedLine {
   return lines.reduce((best, line) => (area(line.box) > area(best.box) ? line : best))
 }
 
-export function speechBlocks(page: RecognizedPage): SpeechBlock[] {
+export function speechBlocks(page: RecognizedPage, language: SourceLanguage): SpeechBlock[] {
   const containers: RecognizedRegion[] = containersOf(page.regions)
   const groups: Map<number, RecognizedLine[]> = new Map()
   for (const line of page.lines) {
@@ -165,15 +172,18 @@ export function speechBlocks(page: RecognizedPage): SpeechBlock[] {
   for (const [owner, lines] of groups) {
     const container: RecognizedRegion = containers[owner]
     const free: boolean = container.kind === "free"
-    const text: string = readingOrder(free ? withoutRuby(lines) : lines).map(line => line.text).join("")
-    if (!(free ? JAPANESE : READABLE).test(text)) continue
+    const body: RecognizedLine[] = free ? withoutRuby(lines) : lines
+    const text: string = readingOrder(body, language === "ja" && isVertical(body))
+      .map(line => line.text)
+      .join(LINE_SEPARATOR[language])
+    if (!(free ? NARRATION[language] : READABLE).test(text)) continue
     const bounds: Box = inflate(lines.map(line => line.box).reduce(union), TEXT_PADDING)
     const cover: Box = free ? bounds : union(bounds, scaleFromCenter(container.box, BUBBLE_INSET))
     const box: Box = intersect(cover, { x: 0, y: 0, width: page.width, height: page.height })
     blocks.push({
       id: String(owner),
       text,
-      vertical: isVertical(lines),
+      vertical: language === "ja" && isVertical(lines),
       background: free ? largest(lines).background : BUBBLE_BACKGROUND,
       box: {
         x: box.x / page.width,

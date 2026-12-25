@@ -55,7 +55,7 @@ export function createPagePipeline({
       const stored: RecognizedPage | null = await store.recognition(page)
       if (stored) return stored
       const started: number = Date.now()
-      const result: RecognizedPage | null = await recognizer.recognize(await loadImage(), isCancelled)
+      const result: RecognizedPage | null = await recognizer.recognize(await loadImage(), page.language, isCancelled)
       log("debug", "translate", `辨識 ${Date.now() - started}ms`)
       if (result) await store.saveRecognition(page, result)
       return result
@@ -74,7 +74,7 @@ export function createPagePipeline({
     if (pending) return pending
     const task: Promise<string[]> = (async () => {
       const started: number = Date.now()
-      const texts: string[] = await translator.translate(source, target)
+      const texts: string[] = await translator.translate(source, page.language, target)
       log("debug", "translate", `翻譯 ${source.length} 句 ${Date.now() - started}ms`)
       if (texts.length !== source.length) throw new Error("譯文數量與原文不符")
       await store.saveTranslation(page, translator.id, target, { source, texts })
@@ -86,9 +86,11 @@ export function createPagePipeline({
 
   return {
     async translatePage(request: TranslateRequest): Promise<TranslatedPage | null> {
+      const { language } = request.page
+      if (language === request.target) return translatedPage([], request.target)
       const recognized: RecognizedPage | null = await recognize(request)
       if (!recognized || request.isCancelled?.()) return null
-      const blocks: SpeechBlock[] = speechBlocks(recognized)
+      const blocks: SpeechBlock[] = speechBlocks(recognized, language)
       if (!blocks.length) return translatedPage([], request.target)
       const texts: string[] = await translate(request, blocks.map(block => block.text))
       if (request.isCancelled?.()) return null

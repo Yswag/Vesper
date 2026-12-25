@@ -46,6 +46,8 @@ export default {
   translateRequiresPro: "Translation needs Scripting Pro",
   translate: "Translate",
   translateLive: "Live Translation",
+  translateSource: "Original: {name}",
+  translateSourceAuto: "Automatic ({name})",
   translateFailed: "Translation failed",
   translateFallback: "AI unavailable. Using system translation.",
   translateEngineSystem: "System Translation",

@@ -10,12 +10,13 @@ import {
   removeTranslateModels,
   translateModels,
   translateResultBytes,
+  type DownloadProgress,
 } from "../../engine/translate/index"
 import { subscribe as subscribeLocale, t } from "../../i18n"
 
 function modelDetail(): string {
-  const state = translateModels.state()
-  if (state.kind === "downloading") return `${formatBytes(state.bytes)} / ${formatBytes(state.total)}`
+  const progress: DownloadProgress | null = translateModels.downloading()
+  if (progress) return `${formatBytes(progress.bytes)} / ${formatBytes(progress.total)}`
   const installed: number = translateModels.installedBytes()
   return installed > 0 ? formatBytes(installed) : t("settings.cache.translateModelsMissing")
 }
@@ -23,7 +24,7 @@ function modelDetail(): string {
 export function TranslateStorageGroup() {
   const refresh = useSubscription(translateModels.subscribe, subscribeLocale)
   const [resultBytes, setResultBytes] = useState<number | null>(null)
-  const removable: boolean = translateModels.state().kind === "downloading" || translateModels.installedBytes() > 0
+  const removable: boolean = translateModels.downloading() !== null || translateModels.installedBytes() > 0
 
   useEffect(() => {
     void translateResultBytes().then(setResultBytes)

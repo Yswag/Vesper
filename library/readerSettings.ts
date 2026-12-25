@@ -1,4 +1,5 @@
 import { kv } from "../engine/storage"
+import { isSourceLanguage, type SourceLanguage } from "../engine/translate/language"
 
 export type ReaderMode = "gallery" | "continuous"
 export type ReaderDirection = "ltr" | "rtl" | "ttb"
@@ -37,6 +38,7 @@ const KEY = "venera:readerSettings"
 const PER_COMIC_PREFIX = `${KEY}:comic:`
 
 const TRANSLATE_PREFIX = "vesper:readerTranslate:comic:"
+const TRANSLATE_LANGUAGE_PREFIX = "vesper:readerTranslate:language:"
 
 function scopeId(scope: ReaderScope): string {
   return `${encodeURIComponent(scope.sourceKey)}:${encodeURIComponent(scope.comicId)}`
@@ -142,6 +144,17 @@ export function isTranslateEnabled(scope: ReaderScope): boolean {
 export function setTranslateEnabled(scope: ReaderScope, enabled: boolean): void {
   const key: string = `${TRANSLATE_PREFIX}${scopeId(scope)}`
   if (enabled) kv.set(key, true)
+  else if (kv.contains(key)) kv.remove(key)
+}
+
+export function getTranslateLanguage(scope: ReaderScope): SourceLanguage | null {
+  const value: unknown = kv.get(`${TRANSLATE_LANGUAGE_PREFIX}${scopeId(scope)}`)
+  return isSourceLanguage(value) ? value : null
+}
+
+export function setTranslateLanguage(scope: ReaderScope, language: SourceLanguage | null): void {
+  const key: string = `${TRANSLATE_LANGUAGE_PREFIX}${scopeId(scope)}`
+  if (language) kv.set(key, language)
   else if (kv.contains(key)) kv.remove(key)
 }
 
