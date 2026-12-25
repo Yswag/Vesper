@@ -157,16 +157,7 @@ function writeInto(
   if (extension === "bin") {
     log("warning", "reader", `${name}${suffix} 的格式認不出來（落 .bin），可能畫不出來`)
   }
-  const temp = `${path}.part`
-  if (!writePayload(temp, bytes)) return null
-  try {
-    if (exists(path)) remove(path)
-    FileManager.renameSync(temp, path)
-  } catch {
-    remove(temp)
-    return null
-  }
-  return { path, aspect }
+  return writePayload(path, bytes) ? { path, aspect } : null
 }
 
 function prefixOf(bytes: PagePayload): Uint8Array {

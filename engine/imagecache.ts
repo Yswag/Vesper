@@ -136,10 +136,7 @@ export function cachedImagePath(spec: ImageRequestSpec, sourceKey: string): Prom
       try {
         const bytes = await fetchProcessedImage(current, sourceKey)
         ensureDir(cacheDir())
-        const temp = path + ".part"
-        FileManager.writeAsBytesSync(temp, bytes)
-        if (exists(path)) remove(path)
-        FileManager.renameSync(temp, path)
+        FileManager.writeAsBytesSync(path, bytes)
         try {
           makeThumbnail(path, spec)
         } catch (error) {
@@ -276,7 +273,6 @@ export async function getCacheStats(): Promise<{ count: number; totalBytes: numb
     let totalBytes = 0
     let count = 0
     for (const file of files) {
-      if (file.endsWith(".part")) continue
       try {
         const stat = FileManager.statSync(join(dir, file))
         if (stat.type === "file" || stat.type === "NSFileTypeRegular") {
@@ -337,7 +333,6 @@ export async function autoCleanImageCache(): Promise<{ removedCount: number; fre
     let freedBytes = 0
 
     for (const file of files) {
-      if (file.endsWith(".part")) continue
       const fullPath = join(dir, file)
       if (inflightPaths.has(fullPath)) continue
 

@@ -1,4 +1,4 @@
-import { appDataRoot, join, readText, writeText } from "../engine/fs"
+import { appDataRoot, isJsonObject, join, jsonFile } from "../engine/fs"
 import * as mihon from "../sources/mihon"
 import {
   decodeValues,
@@ -18,27 +18,23 @@ interface StoredEntry {
 
 type Stored = Record<string, StoredEntry>
 
-function storePath(): string {
-  return join(appDataRoot(), "mihon-search-filters.json")
-}
+const storeFile = jsonFile({
+  path: () => join(appDataRoot(), "mihon-search-filters.json"),
+  isValid: isJsonObject,
+  indent: 2,
+})
 
 function loadAll(): Stored {
-  const raw = readText(storePath())
-  if (!raw) return {}
-  try {
-    const parsed = JSON.parse(raw)
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {}
-    const out: Stored = {}
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      const entry = value as Partial<StoredEntry> | null
-      if (entry && typeof entry.signature === "string" && entry.values && typeof entry.values === "object") {
-        out[key] = { signature: entry.signature, values: entry.values as MihonFilterValues }
-      }
+  const disk = storeFile.read()
+  const out: Stored = {}
+  if (disk.state !== "ok") return out
+  for (const [key, value] of Object.entries(disk.value)) {
+    const entry = value as Partial<StoredEntry> | null
+    if (entry && typeof entry.signature === "string" && entry.values && typeof entry.values === "object") {
+      out[key] = { signature: entry.signature, values: entry.values as MihonFilterValues }
     }
-    return out
-  } catch {
-    return {}
   }
+  return out
 }
 
 export async function mihonFilterNodes(source: InstalledSource): Promise<MihonFilterNode[]> {
@@ -55,5 +51,5 @@ export function loadMihonValues(sourceKey: string, nodes: MihonFilterNode[]): Mi
 export function saveMihonValues(sourceKey: string, nodes: MihonFilterNode[], values: MihonFilterValues): void {
   const all = loadAll()
   all[sourceKey] = { signature: signatureOf(nodes), values }
-  writeText(storePath(), JSON.stringify(all, null, 2))
+  storeFile.write(all)
 }

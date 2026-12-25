@@ -2,7 +2,7 @@ import type { AbortSignal } from "scripting"
 
 import { Convert } from "./convert"
 import { createEmitter } from "./emitter"
-import { appDataRoot, ensureDir, exists, join, listDir, readBytes, readText, remove, writeText } from "./fs"
+import { appDataRoot, ensureDir, exists, join, jsonFile, listDir, readBytes, remove, type JsonFile } from "./fs"
 import { type SourceCallRetry } from "./images"
 import type { PageCache } from "./pageimages"
 import { log } from "./log"
@@ -46,16 +46,27 @@ export function idOf(key: OfflineKey): string {
   return `${key.sourceKey}\n${key.comicId}\n${key.epId}`
 }
 
+function hashOf(value: string): string {
+  return Convert.hexEncode(Convert.md5(Convert.encodeUtf8(value)))
+}
+
+const unidentifiedFolders = new Map<string, string>()
+
 function folderOf(key: OfflineKey): string {
-  return join(offlineRoot(), Convert.hexEncode(Convert.md5(Convert.encodeUtf8(idOf(key)))))
+  const id = idOf(key)
+  return join(offlineRoot(), unidentifiedFolders.get(id) ?? hashOf(id))
 }
 
 function pageFile(key: OfflineKey, index: number): string {
   return join(folderOf(key), `${index}.bin`)
 }
 
-function manifestFile(key: OfflineKey): string {
-  return join(folderOf(key), "manifest.json")
+function isManifest(value: unknown): value is Record<string, unknown> {
+  return parseManifest(value) !== null
+}
+
+function manifestFile(folder: string): JsonFile<Record<string, unknown>> {
+  return jsonFile({ path: () => join(folder, "manifest.json"), isValid: isManifest })
 }
 
 let index: Map<string, OfflineChapter> | null = null
@@ -89,16 +100,82 @@ function loadIndex(): Map<string, OfflineChapter> {
   if (index) return index
   const map = new Map<string, OfflineChapter>()
   for (const name of listDir(offlineRoot())) {
-    const raw = readText(join(offlineRoot(), name, "manifest.json"))
-    if (!raw) continue
-    try {
-      const chapter = parseManifest(JSON.parse(raw))
-      if (chapter) map.set(idOf(chapter.key), chapter)
-    } catch {
-    }
+    const chapter = readChapter(name)
+    if (chapter) map.set(idOf(chapter.key), chapter)
   }
   index = map
   return map
+}
+
+function readChapter(name: string): OfflineChapter | null {
+  const folder = join(offlineRoot(), name)
+  const manifest = manifestFile(folder).read()
+  if (manifest.state === "ok") return parseManifest(manifest.value)
+  if (manifest.state === "unreadable") {
+    log("warning", "offline", `讀不到離線紀錄：${name}`, manifest.message)
+    return null
+  }
+  return recoverChapter(name, folder)
+}
+
+function recoverChapter(name: string, folder: string): OfflineChapter | null {
+  const pages: Record<string, OfflinePage> = {}
+  for (const entry of listDir(folder)) {
+    const slot = /^(\d+)\.bin$/.exec(entry)?.[1]
+    if (slot !== undefined) pages[slot] = { key: "", bytes: fileSize(join(folder, entry)) }
+  }
+  if (Object.keys(pages).length === 0) return null
+
+  const bytes = readBytes(join(folder, "manifest.json"))
+  const text = bytes ? new TextDecoder().decode(bytes) : ""
+  const found: OfflineKey = {
+    sourceKey: salvageField(text, "sourceKey") ?? "",
+    comicId: salvageField(text, "comicId") ?? "",
+    epId: salvageField(text, "epId") ?? "",
+  }
+  const updatedAt = modifiedAt(folder)
+  if (hashOf(idOf(found)) !== name) {
+    log("warning", "offline", `離線紀錄已損壞，認不出是哪一話：${name}`)
+    const key: OfflineKey = { sourceKey: "", comicId: name, epId: name }
+    unidentifiedFolders.set(idOf(key), name)
+    return { key, imageKeys: [], pages, updatedAt }
+  }
+  log("warning", "offline", `離線紀錄已損壞，需要重新下載：${found.epId}`)
+  return {
+    key: found,
+    comicTitle: salvageField(text, "comicTitle"),
+    epTitle: salvageField(text, "epTitle"),
+    cover: salvageField(text, "cover"),
+    imageKeys: [],
+    pages,
+    updatedAt,
+  }
+}
+
+function salvageField(text: string, field: string): string | undefined {
+  const literal = new RegExp(`"${field}":("(?:[^"\\\\]|\\\\.)*")`).exec(text)?.[1]
+  if (literal === undefined) return undefined
+  try {
+    return JSON.parse(literal) as string
+  } catch {
+    return undefined
+  }
+}
+
+function fileSize(path: string): number {
+  try {
+    return FileManager.statSync(path).size
+  } catch {
+    return 0
+  }
+}
+
+function modifiedAt(path: string): number {
+  try {
+    return FileManager.statSync(path).modificationDate
+  } catch {
+    return 0
+  }
 }
 
 
@@ -134,7 +211,7 @@ const MANIFEST_PAGES_PER_WRITE = 10
 
 
 function writeChapter(chapter: OfflineChapter) {
-  const payload = JSON.stringify({
+  const result = manifestFile(folderOf(chapter.key)).write({
     sourceKey: chapter.key.sourceKey,
     comicId: chapter.key.comicId,
     epId: chapter.key.epId,
@@ -145,9 +222,7 @@ function writeChapter(chapter: OfflineChapter) {
     pages: chapter.pages,
     updatedAt: chapter.updatedAt,
   })
-  if (!writeText(manifestFile(chapter.key), payload)) {
-    log("warning", "offline", `manifest 寫入失敗：${chapter.key.epId}`)
-  }
+  if (!result.ok) log("warning", "offline", `manifest 寫入失敗：${chapter.key.epId}`, result.message)
   loadIndex().set(idOf(chapter.key), chapter)
   const tally = tallies.get(chapter)
   if (tally) tally.unwritten = 0
@@ -188,12 +263,8 @@ export function beginChapter(
 }
 
 export function savePage(chapter: OfflineChapter, index: number, imageKey: string, bytes: Uint8Array): void {
-  const target = pageFile(chapter.key, index)
   ensureDir(folderOf(chapter.key))
-  const temp = target + ".part"
-  FileManager.writeAsBytesSync(temp, bytes)
-  if (exists(target)) remove(target)
-  FileManager.renameSync(temp, target)
+  FileManager.writeAsBytesSync(pageFile(chapter.key, index), bytes)
   const slot = String(index)
   const tally = tallyOf(chapter)
   const previous = chapter.pages[slot]
@@ -217,10 +288,12 @@ export function flushChapter(chapter: OfflineChapter): void {
 }
 
 export function removeChapter(key: OfflineKey): void {
+  const chapters = loadIndex()
   remove(folderOf(key))
-  loadIndex().delete(idOf(key))
+  chapters.delete(idOf(key))
+  unidentifiedFolders.delete(idOf(key))
   if (!hasOfflineChapters(key.sourceKey, key.comicId)) {
-    remove(chapterListFile(key.sourceKey, key.comicId))
+    removeChapterList(key.sourceKey, key.comicId)
     chapterLists.delete(comicGroupKey(key))
     chapterListsChanged++
   }
@@ -283,11 +356,34 @@ export function hasOfflineChapters(sourceKey: string, comicId: string): boolean 
   return false
 }
 
-function chapterListFile(sourceKey: string, comicId: string): string {
-  const hash = Convert.hexEncode(Convert.md5(Convert.encodeUtf8(comicGroupKey({ sourceKey, comicId }))))
-  return join(appDataRoot(), "offline-chapters", `${hash}.json`)
+function chapterListDir(): string {
+  return join(appDataRoot(), "offline-chapters")
 }
 
+function chapterListFile(sourceKey: string, comicId: string): string {
+  return join(chapterListDir(), `${hashOf(comicGroupKey({ sourceKey, comicId }))}.json`)
+}
+
+interface ChapterListPayload {
+  updatedAt?: number
+  order?: string
+  chapters: unknown[]
+}
+
+function chapterListJson(path: string): JsonFile<ChapterListPayload> {
+  return jsonFile<ChapterListPayload>({
+    path: () => path,
+    isValid: (value): value is ChapterListPayload =>
+      Array.isArray((value as ChapterListPayload | null)?.chapters),
+  })
+}
+
+function removeChapterList(sourceKey: string, comicId: string): void {
+  const name = `${hashOf(comicGroupKey({ sourceKey, comicId }))}.json`
+  for (const entry of listDir(chapterListDir())) {
+    if (entry.startsWith(name)) remove(join(chapterListDir(), entry))
+  }
+}
 
 const NO_LIST_FILE = -1
 
@@ -319,30 +415,25 @@ function chapterListMtime(path: string): number {
   }
 }
 
-function parseChapterList(raw: string | null): ReaderChapter[] | null {
-  if (!raw) return null
-  try {
-    const item = JSON.parse(raw) as Record<string, any>
-    if (item.order !== CHAPTER_LIST_ORDER || !Array.isArray(item.chapters)) return null
-    const chapters: ReaderChapter[] = []
-    for (const entry of item.chapters) {
-      if (!entry || typeof entry !== "object" || entry.id == null) continue
-      chapters.push({
-        id: String(entry.id),
-        title: entry.title != null ? String(entry.title) : String(entry.id),
-        group: entry.group != null ? String(entry.group) : undefined,
-        locked: entry.locked === true ? true : undefined,
-      })
-    }
-    return chapters
-  } catch {
-    return null
+function parseChapterList(payload: ChapterListPayload): ReaderChapter[] | null {
+  if (payload.order !== CHAPTER_LIST_ORDER) return null
+  const chapters: ReaderChapter[] = []
+  for (const entry of payload.chapters as Array<Record<string, unknown> | null>) {
+    if (!entry || typeof entry !== "object" || entry.id == null) continue
+    chapters.push({
+      id: String(entry.id),
+      title: entry.title != null ? String(entry.title) : String(entry.id),
+      group: entry.group != null ? String(entry.group) : undefined,
+      locked: entry.locked === true ? true : undefined,
+    })
   }
+  return chapters
 }
 
 function readChapterList(path: string): ReaderChapter[] | null {
   chapterListReads++
-  return parseChapterList(readText(path))
+  const disk = chapterListJson(path).read()
+  return disk.state === "ok" ? parseChapterList(disk.value) : null
 }
 
 const CHAPTER_LIST_ORDER = "reading"
@@ -350,10 +441,11 @@ const CHAPTER_LIST_ORDER = "reading"
 export function saveChapterList(sourceKey: string, comicId: string, chapters: ReaderChapter[]): void {
   const path = chapterListFile(sourceKey, comicId)
   const group = comicGroupKey({ sourceKey, comicId })
-  const payload = JSON.stringify({ updatedAt: Date.now(), order: CHAPTER_LIST_ORDER, chapters })
+  const payload: ChapterListPayload = { updatedAt: Date.now(), order: CHAPTER_LIST_ORDER, chapters }
   chapterListsChanged++
-  if (!writeText(path, payload)) {
-    log("warning", "offline", `章節清單快取寫入失敗：${comicId}`)
+  const result = chapterListJson(path).write(payload)
+  if (!result.ok) {
+    log("warning", "offline", `章節清單快取寫入失敗：${comicId}`, result.message)
     chapterLists.delete(group)
     return
   }

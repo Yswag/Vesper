@@ -1,30 +1,26 @@
-import { appDataRoot, join, readText, writeText } from "../engine/fs"
+import { appDataRoot, isJsonObject, join, jsonFile } from "../engine/fs"
 
 type Selections = Record<string, Array<string | null>>
 
-function selectionsPath(): string {
-  return join(appDataRoot(), "search-options.json")
-}
+const selectionsFile = jsonFile({
+  path: () => join(appDataRoot(), "search-options.json"),
+  isValid: isJsonObject,
+  indent: 2,
+})
 
 export function loadSearchSelections(): Selections {
-  const raw = readText(selectionsPath())
-  if (!raw) return {}
-  try {
-    const parsed = JSON.parse(raw)
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {}
-    const out: Selections = {}
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!Array.isArray(value)) continue
-      out[key] = value.map(item => (typeof item === "string" ? item : null))
-    }
-    return out
-  } catch {
-    return {}
+  const disk = selectionsFile.read()
+  const out: Selections = {}
+  if (disk.state !== "ok") return out
+  for (const [key, value] of Object.entries(disk.value)) {
+    if (!Array.isArray(value)) continue
+    out[key] = value.map(item => (typeof item === "string" ? item : null))
   }
+  return out
 }
 
 export function saveSearchSelection(sourceKey: string, options: Array<string | null>) {
   const all = loadSearchSelections()
   all[sourceKey] = options
-  writeText(selectionsPath(), JSON.stringify(all, null, 2))
+  selectionsFile.write(all)
 }

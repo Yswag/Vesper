@@ -140,6 +140,10 @@ function readRaw(path: string): RawRead {
   }
 }
 
+export function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value)
+}
+
 export function jsonFile<T>(options: JsonFileOptions<T>): JsonFile<T> {
   let known: { raw: string; value?: T } | null = null
 
