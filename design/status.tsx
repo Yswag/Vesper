@@ -2,7 +2,8 @@ import { HStack, Image, ProgressView, Spacer, Text, VStack, type Color, type Dyn
 
 import { t } from "../i18n"
 import { useTint } from "../app/theme"
-import { cardBackgroundStrong, cardBackgroundSubtle, cardShape } from "./tokens"
+import { Chip } from "./chip"
+import { cardBackgroundStrong, cardBackgroundSubtle, cardShape, pageInsets } from "./tokens"
 
 export type NoticeTone = "info" | "success" | "pending" | "error"
 
@@ -105,7 +106,29 @@ export function PageLoading({ text = t("common.loading") }: { text?: string }) {
   )
 }
 
-export function ListFooter({ loading, text = t("common.loadingMore") }: { loading: boolean; text?: string }) {
+export function ListFooter({
+  loading,
+  text = t("common.loadingMore"),
+  error,
+  onRetry,
+}: {
+  loading: boolean
+  text?: string
+  error?: string
+  onRetry?: () => void
+}) {
+  if (error) {
+    return (
+      <VStack
+        spacing={12}
+        padding={{ top: 12, bottom: 36, horizontal: pageInsets.horizontal }}
+        frame={{ maxWidth: "infinity" }}
+      >
+        <NoticeBanner tone="error" text={error} />
+        {onRetry ? <Chip text={t("common.retry")} icon="arrow.clockwise" onTap={onRetry} /> : null}
+      </VStack>
+    )
+  }
   if (!loading) {
     return (
       <HStack spacing={0} frame={{ maxWidth: "infinity" }} padding={{ top: 12, bottom: 36 }}>

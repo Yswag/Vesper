@@ -1,4 +1,4 @@
-import { HStack, ScrollView, VStack, ZStack, useEffect, useState } from "scripting"
+import { HStack, ScrollView, VStack, ZStack, useEffect, useRef, useState } from "scripting"
 
 import type { ComicListItem, ComicSection, JumpTarget, SectionPage } from "../../engine/adapt"
 import { type CategoryOptionRow, type ExploreEntry, type HomeListing } from "../../app/comic"
@@ -13,14 +13,14 @@ import { Caption } from "../../design/text"
 import { pageInsets } from "../../design/tokens"
 import { initialOptionValues } from "../../sources/category"
 import { PageBackground } from "../../app/theme"
+import type { PageChunk, PageStart } from "./PagedList"
+import { usePagedList } from "./usePagedList"
 
 type Cursor = { page: number } | { next: string }
 
 export type MoreSource =
   | { kind: "entry"; cursor: Cursor }
   | { kind: "target"; target: JumpTarget; page: number }
-  | { kind: "listing"; listing: HomeListing; page: number }
-  | { kind: "search"; keyword: string; filters: unknown[]; page: number }
   | { kind: "none" }
 
 const NO_MORE: MoreSource = { kind: "none" }
@@ -33,7 +33,17 @@ function entryMore(page: SectionPage, used: Cursor): MoreSource {
   return NO_MORE
 }
 
+type GridCursor =
+  | { kind: "entry"; entry: ExploreEntry; cursor: Cursor }
+  | { kind: "listing"; listing: HomeListing; page: number }
+  | { kind: "search"; keyword: string; filters: unknown[]; page: number }
+  | { kind: "target"; target: JumpTarget; page: number }
+
 const EMPTY_SECTION: ComicSection = { title: "", comics: [] }
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
 
 export interface SectionGridScreenProps {
   sourceKey: string
@@ -57,132 +67,146 @@ export function SectionGridScreen({
   const library = comicLibrary()
   useSubscription(subscribeLocale)
   const categoryTarget = initialMore.kind === "target" ? initialMore.target : undefined
-  const [section, setSection] = useState<ComicSection>(initialSection)
-  const [entryPaging, setEntryPaging] = useState<MoreSource>(initialMore)
-  const [target, setTarget] = useState<JumpTarget | undefined>(categoryTarget)
   const [rows, setRows] = useState<CategoryOptionRow[]>([])
   const [selected, setSelected] = useState<string[]>([])
-  const [targetPage, setTargetPage] = useState<number>(initialMore.kind === "target" ? initialMore.page : 1)
-  const [listingPage, setListingPage] = useState(1)
-  const [searchPage, setSearchPage] = useState(1)
-  const [loadingMore, setLoadingMore] = useState(false)
-  const [status, setStatus] = useState("")
+  const [prepare, setPrepare] = useState<"idle" | "loading" | "error">(categoryTarget ? "loading" : "idle")
+  const [prepareError, setPrepareError] = useState("")
+  const prepareRun = useRef(0)
+  const paged = usePagedList<ComicListItem, GridCursor>(() => initialSeed())
+  const state = paged.state
 
-  function withOptions(base: JumpTarget): JumpTarget {
-    if (rows.length === 0 || selected.length !== rows.length) return base
-    return { ...base, attributes: { ...base.attributes, options: selected } }
+  function initialSeed(): PageStart<ComicListItem, GridCursor> | null {
+    if (listing || search || categoryTarget) return null
+    const cursor: GridCursor | null = entry && initialMore.kind === "entry"
+      ? { kind: "entry", entry, cursor: initialMore.cursor }
+      : null
+    return { cursor, items: initialSection.comics, fetch: fetchGrid }
   }
 
-  function currentMore(): MoreSource {
-    if (listing) return listingPage < 0 ? NO_MORE : { kind: "listing", listing, page: listingPage }
-    if (search) {
-      return searchPage < 0 ? NO_MORE : { kind: "search", keyword: search.keyword, filters: search.filters, page: searchPage }
+  async function fetchGrid(cursor: GridCursor): Promise<PageChunk<ComicListItem, GridCursor>> {
+    if (cursor.kind === "entry") {
+      const result = await library.browse(sourceKey, { kind: "explore", index: cursor.entry.index }, cursor.cursor)
+      const more = entryMore(result, cursor.cursor)
+      return {
+        items: result.sections.flatMap(item => item.comics),
+        next: more.kind === "entry" ? { kind: "entry", entry: cursor.entry, cursor: more.cursor } : null,
+        declared: true,
+      }
     }
-    if (entryPaging.kind === "entry") return entry ? entryPaging : NO_MORE
-    const base = entryPaging.kind === "target" ? target : section.more
-    if (!base) return NO_MORE
-    return targetPage < 0 ? NO_MORE : { kind: "target", target: withOptions(base), page: targetPage }
-  }
-
-  const more = currentMore()
-  const hasMore = more.kind !== "none"
-
-  useEffect(() => {
-    if (listing || search) {
-      void loadMore()
-      return
-    }
-    if (categoryTarget) {
-      void openCategory(categoryTarget, section.comics.length > 0)
-      return
-    }
-    if (section.comics.length === 0 && more.kind === "target") void loadMore()
-  }, [])
-
-  async function openCategory(base: JumpTarget, keepExisting = false) {
-    const loaded = await library.categoryOptionRows(sourceKey, base)
-    if (keepExisting && loaded.length === 0) return
-    const values = initialOptionValues(loaded)
-    setRows(loaded)
-    setSelected(values)
-    await reload(base, values)
-  }
-
-  async function reload(base: JumpTarget, options: string[]) {
-    setLoadingMore(true)
-    setStatus("")
-    setSection(prev => ({ ...prev, comics: [] }))
-    try {
+    if (cursor.kind === "listing") {
       const result = await library.browse(
         sourceKey,
-        { kind: "category", target: { ...base, attributes: { ...base.attributes, options } } },
-        { page: 1 }
+        { kind: "listing", listing: cursor.listing },
+        { page: cursor.page }
       )
-      const incoming = result.sections.flatMap(item => item.comics)
-      setSection(prev => ({ ...prev, comics: incoming }))
-      const alive = result.maxPage != null ? 1 < result.maxPage : incoming.length > 0
-      setTargetPage(alive ? 2 : -1)
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error))
-      setTargetPage(-1)
-    } finally {
-      setLoadingMore(false)
+      const nextPage = cursor.page + 1
+      const hasNext = result.maxPage != null ? nextPage <= result.maxPage : true
+      return {
+        items: result.sections.flatMap(item => item.comics),
+        next: hasNext ? { kind: "listing", listing: cursor.listing, page: nextPage } : null,
+        declared: result.maxPage != null,
+      }
+    }
+    if (cursor.kind === "search") {
+      const result = await library.browse(
+        sourceKey,
+        { kind: "search", keyword: cursor.keyword, filters: cursor.filters },
+        { page: cursor.page }
+      )
+      const nextPage = cursor.page + 1
+      const hasNext = result.maxPage != null ? nextPage <= result.maxPage : true
+      return {
+        items: result.sections.flatMap(item => item.comics),
+        next: hasNext ? { kind: "search", keyword: cursor.keyword, filters: cursor.filters, page: nextPage } : null,
+        declared: result.maxPage != null,
+      }
+    }
+    const result = await library.browse(sourceKey, { kind: "category", target: cursor.target }, { page: cursor.page })
+    const nextPage = cursor.page + 1
+    const hasNext = result.maxPage != null ? nextPage <= result.maxPage : true
+    return {
+      items: result.sections.flatMap(item => item.comics),
+      next: hasNext ? { kind: "target", target: cursor.target, page: nextPage } : null,
+      declared: result.maxPage != null,
     }
   }
 
-  function choose(index: number, value: string) {
+  function startCategory(base: JumpTarget, options: string[]): void {
+    const target: JumpTarget = { ...base, attributes: { ...base.attributes, options } }
+    paged.reset({
+      cursor: { kind: "target", target, page: 1 },
+      fetch: fetchGrid,
+    })
+  }
+
+  async function openCategory(base: JumpTarget, keepExisting: boolean): Promise<void> {
+    const id = ++prepareRun.current
+    setPrepare("loading")
+    setPrepareError("")
+    try {
+      const loaded = await library.categoryOptionRows(sourceKey, base)
+      if (prepareRun.current !== id) return
+      setRows(loaded)
+      if (keepExisting && loaded.length === 0) {
+        setPrepare("idle")
+        paged.reset({
+          cursor: {
+            kind: "target",
+            target: base,
+            page: initialMore.kind === "target" ? initialMore.page : 1,
+          },
+          items: initialSection.comics,
+          fetch: fetchGrid,
+        })
+        return
+      }
+      const values = initialOptionValues(loaded)
+      setSelected(values)
+      setPrepare("idle")
+      startCategory(base, values)
+    } catch (error) {
+      if (prepareRun.current !== id) return
+      setPrepare("error")
+      setPrepareError(messageOf(error))
+    }
+  }
+
+  function choose(index: number, value: string): void {
     const next = selected.map((current, at) => (at === index ? value : current))
     setSelected(next)
-    if (target) void reload(target, next)
+    if (categoryTarget) startCategory(categoryTarget, next)
   }
 
-  async function loadMore() {
-    if (loadingMore || more.kind === "none") return
-    setLoadingMore(true)
-    try {
-      if (more.kind === "entry") {
-        if (!entry) return
-        const page = await library.browse(sourceKey, { kind: "explore", index: entry.index }, more.cursor)
-        appendComics(page.sections.flatMap(item => item.comics))
-        setEntryPaging(entryMore(page, more.cursor))
-      } else if (more.kind === "listing") {
-        const result = await library.browse(sourceKey, { kind: "listing", listing: more.listing }, { page: more.page })
-        setListingPage(nextPageOf(result, more.page))
-      } else if (more.kind === "search") {
-        const result = await library.browse(
-          sourceKey,
-          { kind: "search", keyword: more.keyword, filters: more.filters },
-          { page: more.page }
-        )
-        setSearchPage(nextPageOf(result, more.page))
-      } else {
-        const result = await library.browse(sourceKey, { kind: "category", target: more.target }, { page: more.page })
-        setTargetPage(nextPageOf(result, more.page))
-      }
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error))
-      setTargetPage(-1)
-      if (listing) setListingPage(-1)
-      if (search) setSearchPage(-1)
-    } finally {
-      setLoadingMore(false)
+  useEffect(() => {
+    if (listing) {
+      paged.reset({
+        cursor: { kind: "listing", listing, page: 1 },
+        fetch: fetchGrid,
+      })
+      return
     }
-  }
+    if (search) {
+      paged.reset({
+        cursor: { kind: "search", keyword: search.keyword, filters: search.filters, page: 1 },
+        fetch: fetchGrid,
+      })
+      return
+    }
+    if (categoryTarget) void openCategory(categoryTarget, initialSection.comics.length > 0)
+    return () => {
+      prepareRun.current++
+    }
+  }, [])
 
-  function nextPageOf(result: SectionPage, used: number): number {
-    const incoming = result.sections.flatMap(item => item.comics)
-    const added = appendComics(incoming)
-    const nextPage = used + 1
-    const alive = result.maxPage != null ? nextPage <= result.maxPage : incoming.length > 0 && added > 0
-    return alive ? nextPage : -1
-  }
+  const initialError = prepare === "error" ? prepareError : state.phase === "error" ? state.error : ""
+  const loading = prepare === "loading" || (prepare !== "error" && state.phase === "loading")
 
-  function appendComics(items: ComicListItem[]): number {
-    const seen = new Set(section.comics.map(comic => comic.id))
-    const fresh = items.filter(comic => !seen.has(comic.id))
-    if (fresh.length === 0) return 0
-    setSection(prev => ({ ...prev, comics: [...prev.comics, ...fresh] }))
-    return fresh.length
+  function retryInitial(): void {
+    if (prepare === "error" && categoryTarget) {
+      void openCategory(categoryTarget, initialSection.comics.length > 0)
+      return
+    }
+    paged.retryInitial()
   }
 
   const filterBar = rows.length > 0 ? (
@@ -215,37 +239,38 @@ export function SectionGridScreen({
       <PageBackground />
       <VStack
         spacing={0}
-        navigationTitle={section.title || entry?.title || listing?.name || title || t("browse.all")}
+        navigationTitle={initialSection.title || entry?.title || listing?.name || title || t("browse.all")}
         navigationBarTitleDisplayMode="inline"
         {...scrollTopBar(filterBar)}
       >
-      {status ? (
-        <VStack padding={{ horizontal: pageInsets.horizontal, top: 12 }} frame={{ maxWidth: "infinity" }}>
-          <NoticeBanner tone="error" text={status} />
-        </VStack>
-      ) : null}
-
-      {section.comics.length === 0 && loadingMore ? (
-        <ScrollView scrollDisabled={true} scrollContentBackground="hidden">
-          <ComicGridSkeleton />
-        </ScrollView>
-      ) : (
-        <ScrollView scrollContentBackground="hidden">
-          {section.comics.length === 0 ? (
-            <EmptyState variant="page" icon="magnifyingglass" title={t("browse.noResults")} />
-          ) : (
-            <VStack spacing={0}>
-              <ComicGridLayout
-                entries={section.comics.map(comic => ({ sourceKey, comic }))}
-                onLastAppear={hasMore ? () => void loadMore() : undefined}
-              />
-
-              <ListFooter loading={hasMore} />
+        {loading ? (
+          <ScrollView scrollDisabled={true} scrollContentBackground="hidden">
+            <ComicGridSkeleton />
+          </ScrollView>
+        ) : initialError ? (
+          <ScrollView scrollContentBackground="hidden">
+            <VStack spacing={12} padding={{ top: 24, horizontal: pageInsets.horizontal }} frame={{ maxWidth: "infinity" }}>
+              <NoticeBanner tone="error" text={initialError} />
+              <Chip text={t("common.retry")} icon="arrow.clockwise" onTap={retryInitial} />
             </VStack>
-          )}
-        </ScrollView>
-      )}
-    </VStack>
-  </ZStack>
+          </ScrollView>
+        ) : (
+          <ScrollView scrollContentBackground="hidden">
+            {state.items.length === 0 ? (
+              <EmptyState variant="page" icon="magnifyingglass" title={t("browse.noResults")} />
+            ) : (
+              <VStack spacing={0}>
+                <ComicGridLayout
+                  entries={state.items.map(comic => ({ sourceKey, comic }))}
+                  onLastAppear={state.more === "idle" ? () => paged.loadMore() : undefined}
+                />
+
+                <ListFooter loading={state.more !== "done"} error={state.moreError} onRetry={paged.retryMore} />
+              </VStack>
+            )}
+          </ScrollView>
+        )}
+      </VStack>
+    </ZStack>
   )
 }

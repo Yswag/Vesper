@@ -28,10 +28,12 @@ import { SkeletonBlock, SkeletonText } from "../../design/skeleton"
 import { CoverImage } from "../../components/CoverImage"
 import { HomeSections, HomeSkeleton, visibleHomeComponents } from "./HomeSections"
 import { SectionGridScreen } from "./SectionGridScreen"
+import type { PageChunk } from "./PagedList"
+import { usePagedList } from "./usePagedList"
 import { PageBackground } from "../../app/theme"
 import { CoverBadge } from "../../design/CoverBadge"
 import { Chevron } from "../../design/rows"
-import { EmptyState, ListFooter, NoticeBanner, type StatusKind } from "../../design/status"
+import { EmptyState, ListFooter, NoticeBanner } from "../../design/status"
 import { Chip, ChipRow } from "../../design/chip"
 import { scrollTopBar } from "../../design/glass"
 import { pageInsets } from "../../design/tokens"
@@ -53,26 +55,73 @@ function entryMore(page: SectionPage, used: Cursor): MoreSource {
   return NO_MORE
 }
 
+type ExploreCursor =
+  | { kind: "first"; entry: ExploreEntry }
+  | { kind: "entry"; entry: ExploreEntry; cursor: Cursor }
+  | { kind: "target"; target: JumpTarget; page: number }
+
+interface ExploreItem {
+  id: string
+  comic: ComicListItem
+  sectionIndex: number
+  sectionTitle: string
+  sectionMore?: JumpTarget
+  initialMore: MoreSource
+}
+
+interface ExploreGroup {
+  section: ComicSection
+  initialMore: MoreSource
+}
+
+function groupSections(items: ExploreItem[]): ExploreGroup[] {
+  const groups: ExploreGroup[] = []
+  const byIndex = new Map<number, ExploreGroup>()
+  for (const item of items) {
+    let group = byIndex.get(item.sectionIndex)
+    if (!group) {
+      group = {
+        section: { title: item.sectionTitle, comics: [], more: item.sectionMore },
+        initialMore: item.initialMore,
+      }
+      byIndex.set(item.sectionIndex, group)
+      groups.push(group)
+    }
+    group.section.comics.push(item.comic)
+  }
+  return groups
+}
+
+function singleItem(comic: ComicListItem): ExploreItem {
+  return {
+    id: `0:${comic.id}`,
+    comic,
+    sectionIndex: 0,
+    sectionTitle: "",
+    initialMore: NO_MORE,
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 export function ExploreScreen({ sourceKey }: { sourceKey: string }) {
   const library = comicLibrary()
   useSubscription(subscribeLocale)
   const [entries, setEntries] = useState<ExploreEntry[]>([])
   const [entriesLoading, setEntriesLoading] = useState(true)
+  const [entriesError, setEntriesError] = useState("")
   const [homeAvailable, setHomeAvailable] = useState(false)
   const [selection, setSelection] = useState(0)
   const [home, setHome] = useState<SourceHome | null>(null)
   const [homeLoading, setHomeLoading] = useState(false)
   const [homeError, setHomeError] = useState("")
-  const [sections, setSections] = useState<ComicSection[]>([])
-  const [activeSection, setActiveSection] = useState(0)
-  const [entryPaging, setEntryPaging] = useState<MoreSource>(NO_MORE)
-  const [targetPages, setTargetPages] = useState<Record<number, number>>({})
-  const [busy, setBusy] = useState(false)
-  const [loadingMore, setLoadingMore] = useState(false)
-  const [status, setStatus] = useState<StatusKind>("ready")
-  const [errorText, setErrorText] = useState("")
+  const paged = usePagedList<ExploreItem, ExploreCursor>()
+  const state = paged.state
   const entryRun = useRef(0)
   const homeRun = useRef(0)
+  const listingSource = useRef("")
 
   const showHome = homeAvailable && selection === 0
   const listingIndex = homeAvailable ? selection - 1 : selection
@@ -81,11 +130,12 @@ export function ExploreScreen({ sourceKey }: { sourceKey: string }) {
     const id = ++entryRun.current
     const current = () => entryRun.current === id
     setEntriesLoading(true)
-    setErrorText("")
+    setEntriesError("")
     try {
       const list = await library.explore(sourceKey)
       const available = library.hasHome(sourceKey)
       if (!current()) return
+      listingSource.current = sourceKey
       setHomeAvailable(available)
       setSelection(0)
       setEntries(list)
@@ -95,11 +145,7 @@ export function ExploreScreen({ sourceKey }: { sourceKey: string }) {
       setHomeAvailable(available)
       setSelection(0)
       setEntries([])
-      setErrorText("")
-      if (!available) {
-        setErrorText(error instanceof Error ? error.message : String(error))
-        setStatus("error")
-      }
+      setEntriesError(available ? "" : messageOf(error))
     } finally {
       if (current()) setEntriesLoading(false)
     }
@@ -115,19 +161,74 @@ export function ExploreScreen({ sourceKey }: { sourceKey: string }) {
       if (current()) setHome(layout)
     } catch (error) {
       if (!current()) return
-      setHomeError(error instanceof Error ? error.message : String(error))
+      setHomeError(messageOf(error))
     } finally {
       if (current()) setHomeLoading(false)
     }
   }
 
+  async function fetchExplore(cursor: ExploreCursor): Promise<PageChunk<ExploreItem, ExploreCursor>> {
+    if (cursor.kind === "first") {
+      const page = await library.browse(sourceKey, { kind: "explore", index: cursor.entry.index }, { page: 1 })
+      const entryPaging = entryMore(page, { page: 1 })
+      const sections = page.sections.filter(item => item.comics.length > 0)
+      const items: ExploreItem[] = []
+      sections.forEach((section, sectionIndex) => {
+        const initialMore: MoreSource = entryPaging.kind !== "none"
+          ? entryPaging
+          : section.more
+            ? { kind: "target", target: section.more, page: 1 }
+            : NO_MORE
+        for (const comic of section.comics) {
+          items.push({
+            id: `${sectionIndex}:${comic.id}`,
+            comic,
+            sectionIndex,
+            sectionTitle: section.title,
+            sectionMore: section.more,
+            initialMore,
+          })
+        }
+      })
+      let next: ExploreCursor | null = null
+      if (sections.length === 1) {
+        const only = sections[0]
+        if (entryPaging.kind === "entry") {
+          next = { kind: "entry", entry: cursor.entry, cursor: entryPaging.cursor }
+        } else if (only.more) {
+          next = { kind: "target", target: only.more, page: 1 }
+        }
+      }
+      return { items, next, declared: true }
+    }
+    if (cursor.kind === "entry") {
+      const page = await library.browse(sourceKey, { kind: "explore", index: cursor.entry.index }, cursor.cursor)
+      const items = page.sections.flatMap(section => section.comics).map(singleItem)
+      const more = entryMore(page, cursor.cursor)
+      const next: ExploreCursor | null = more.kind === "entry"
+        ? { kind: "entry", entry: cursor.entry, cursor: more.cursor }
+        : null
+      return { items, next, declared: true }
+    }
+    const result = await library.browse(sourceKey, { kind: "category", target: cursor.target }, { page: cursor.page })
+    const items = result.sections.flatMap(section => section.comics).map(singleItem)
+    const nextPage = cursor.page + 1
+    const hasNext = result.maxPage != null ? nextPage <= result.maxPage : true
+    return {
+      items,
+      next: hasNext ? { kind: "target", target: cursor.target, page: nextPage } : null,
+      declared: result.maxPage != null,
+    }
+  }
+
   useEffect(() => {
+    paged.reset({ cursor: null, fetch: null })
     setEntries([])
+    setEntriesError("")
     setHomeAvailable(false)
     setHome(null)
     setHomeError("")
     setSelection(0)
-    setSections([])
     void loadEntries()
     return () => {
       entryRun.current++
@@ -136,85 +237,20 @@ export function ExploreScreen({ sourceKey }: { sourceKey: string }) {
 
   useEffect(() => {
     if (showHome) {
+      paged.reset({ cursor: null, fetch: null })
       if (home === null && !homeLoading) void loadHome()
       return
     }
-    if (entries.length === 0) return
-    void loadFirst(entries[listingIndex])
-  }, [sourceKey, selection, entries.length, homeAvailable])
-
-  function moreOfSection(index: number): MoreSource {
-    if (entryPaging.kind !== "none") return entryPaging
-    const item = sections[index]
-    if (!item?.more) return NO_MORE
-    const page = targetPages[index] ?? 1
-    return page < 0 ? NO_MORE : { kind: "target", target: item.more, page }
-  }
-
-  async function loadFirst(entry: ExploreEntry | undefined) {
+    if (entriesLoading || listingSource.current !== sourceKey || entries.length === 0) return
+    const entry = entries[listingIndex]
     if (!entry) return
-    const used: Cursor = { page: 1 }
-    setBusy(true)
-    setStatus("loading")
-    setSections([])
-    setActiveSection(0)
-    setEntryPaging(NO_MORE)
-    setTargetPages({})
-    try {
-      const page = await library.browse(sourceKey, { kind: "explore", index: entry.index }, used)
-      setSections(page.sections.filter(item => item.comics.length > 0))
-      setEntryPaging(entryMore(page, used))
-      setStatus(page.sections.length === 0 ? "empty" : "ready")
-    } catch (error) {
-      setErrorText(error instanceof Error ? error.message : String(error))
-      setStatus("error")
-    } finally {
-      setBusy(false)
-    }
-  }
+    paged.reset({ cursor: { kind: "first", entry }, fetch: fetchExplore })
+  }, [sourceKey, selection, entries.length, homeAvailable, entriesLoading])
 
-  async function loadMoreSingleSection() {
-    const index = 0
-    const current = moreOfSection(index)
-    if (loadingMore || current.kind === "none") return
-    setLoadingMore(true)
-    try {
-      if (current.kind === "entry") {
-        const page = await library.browse(sourceKey, { kind: "explore", index: entries[listingIndex].index }, current.cursor)
-        appendComics(index, page.sections.flatMap(item => item.comics))
-        setEntryPaging(entryMore(page, current.cursor))
-      } else {
-        const result = await library.browse(sourceKey, { kind: "category", target: current.target }, { page: current.page })
-        const incoming = result.sections.flatMap(item => item.comics)
-        const added = appendComics(index, incoming)
-        const nextPage = current.page + 1
-        const alive = result.maxPage != null ? nextPage <= result.maxPage : incoming.length > 0 && added > 0
-        setTargetPages(previous => ({ ...previous, [index]: alive ? nextPage : -1 }))
-      }
-    } catch (error) {
-      setErrorText(error instanceof Error ? error.message : String(error))
-      setStatus("error")
-      setTargetPages(previous => ({ ...previous, [index]: -1 }))
-    } finally {
-      setLoadingMore(false)
-    }
-  }
-
-  function appendComics(index: number, items: ComicListItem[]): number {
-    const current = sections[index]
-    if (!current) return 0
-    const seen = new Set(current.comics.map(comic => comic.id))
-    const fresh = items.filter(comic => !seen.has(comic.id))
-    if (fresh.length === 0) return 0
-    setSections(previous =>
-      previous.map((item, i) => (i === index ? { ...item, comics: [...item.comics, ...fresh] } : item))
-    )
-    return fresh.length
-  }
-
-  const isMultiSection = sections.length > 1
-  const singleSection = sections[0]
-  const singleHasMore = singleSection ? moreOfSection(0).kind !== "none" : false
+  const groups = groupSections(state.items)
+  const isMultiSection = groups.length > 1
+  const singleGroup = groups[0]
+  const singleSection = singleGroup?.section
   const homeComponents = home ? visibleHomeComponents(home.components) : []
 
   const navTitle = library.source(sourceKey)?.name ?? t("browse.explore")
@@ -236,7 +272,11 @@ export function ExploreScreen({ sourceKey }: { sourceKey: string }) {
             key={`chip:${item.key}`}
             text={item.title}
             selected={item.index === selection}
-            onTap={() => setSelection(item.index)}
+            onTap={() => {
+              if (item.index === selection) return
+              paged.reset({ cursor: null, fetch: null })
+              setSelection(item.index)
+            }}
           />
         ))}
       </ChipRow>
@@ -276,36 +316,36 @@ export function ExploreScreen({ sourceKey }: { sourceKey: string }) {
         {!showHome && entries.length === 0 ? (
           entriesLoading ? (
             <ComicGridSkeleton />
-          ) : errorText ? (
-            <RetryBlock text={errorText} onRetry={() => void loadEntries()} />
+          ) : entriesError ? (
+            <RetryBlock text={entriesError} onRetry={() => void loadEntries()} />
           ) : homeAvailable ? null : (
             <EmptyState variant="page" icon="magnifyingglass" title={t("browse.searchOnly")} />
           )
         ) : null}
 
         {}
-        {!showHome && entries.length > 0 && sections.length === 0 && !busy ? (
-          status === "error" ? (
-            <RetryBlock text={errorText} onRetry={() => void loadFirst(entries[listingIndex])} />
-          ) : status === "empty" ? (
-            <EmptyState variant="page" icon="magnifyingglass" title={t("browse.noResults")} />
-          ) : null
+        {!showHome && entries.length > 0 && state.phase === "error" ? (
+          <RetryBlock text={state.error} onRetry={() => paged.retryInitial()} />
+        ) : null}
+
+        {!showHome && entries.length > 0 && state.phase === "empty" ? (
+          <EmptyState variant="page" icon="magnifyingglass" title={t("browse.noResults")} />
         ) : null}
 
         {}
-        {!showHome && busy && entries.length > 0 && sections.length === 0 ? (
+        {!showHome && entries.length > 0 && state.phase === "loading" ? (
           MULTI_PART_TYPES.has(entries[listingIndex]?.type ?? "") ? <MagazineSkeleton /> : <ComicGridSkeleton />
         ) : null}
 
         {!showHome && isMultiSection ? (
           <LazyVStack spacing={14} padding={{ top: 10, bottom: 44 }}>
-            {sections.map((section, idx) => (
+            {groups.map((group, idx) => (
               <MagazineSectionRow
-                key={`mag:${idx}:${section.title}`}
+                key={`mag:${idx}:${group.section.title}`}
                 sourceKey={sourceKey}
                 entry={entries[listingIndex] ?? { index: 0, title: "", type: "", supportsNext: false }}
-                section={section}
-                initialMore={moreOfSection(idx)}
+                section={group.section}
+                initialMore={group.initialMore}
               />
             ))}
           </LazyVStack>
@@ -321,9 +361,9 @@ export function ExploreScreen({ sourceKey }: { sourceKey: string }) {
             ) : null}
             <ComicGridLayout
               entries={singleSection.comics.map(comic => ({ sourceKey, comic }))}
-              onLastAppear={singleHasMore ? () => void loadMoreSingleSection() : undefined}
+              onLastAppear={state.more === "idle" ? () => paged.loadMore() : undefined}
             />
-            <ListFooter loading={singleHasMore} />
+            <ListFooter loading={state.more !== "done"} error={state.moreError} onRetry={paged.retryMore} />
           </VStack>
         ) : null}
       </ScrollView>
