@@ -35,6 +35,7 @@ import {
   type SourceScope,
 } from "./operations"
 import { ensureSourceReady, findSource, isReady, reloginSource, type InstalledSource, type ReloginOutcome } from "./registry"
+import type { MihonFilterState } from "./mihonFilters"
 
 export type {
   CommentPage,
@@ -248,7 +249,7 @@ function mihonList(source: InstalledSource, target: ListTarget, cursor: Cursor):
   const page = "page" in cursor ? cursor.page : 1
   const result =
     target.kind === "search"
-      ? mihon.searchPage(source, target.keyword, page)
+      ? mihon.searchPage(source, target.keyword, page, (target.filters ?? []) as MihonFilterState[])
       : mihon.listPage(
           source,
           target.kind === "explore" && target.index === 1 ? "latest" : "popular",

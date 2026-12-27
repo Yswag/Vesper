@@ -5,7 +5,7 @@ import { isAbortError } from "../engine/http"
 import { log } from "../engine/log"
 
 import * as mihon from "./mihon"
-import { searchSource, toListItems, type SourceScope } from "./operations"
+import { searchSource, toListItems } from "./operations"
 import type { InstalledSource } from "./registry"
 import type { ComicListItem } from "../engine/adapt"
 
@@ -13,6 +13,7 @@ export interface SourceSearchResult {
   key: string
   name: string
   comics: ComicListItem[]
+  maxPage?: number
   error?: string
   ms: number
 }
@@ -21,6 +22,12 @@ export interface SearchProgress {
   results: SourceSearchResult[]
   done: number
   total: number
+}
+
+export interface SourceSearchOptions {
+  signal?: AbortSignal
+  filters?: unknown[]
+  page?: number
 }
 
 const CONCURRENCY = 6
@@ -45,13 +52,24 @@ export async function searchOne(
   source: InstalledSource,
   keyword: string,
   options: Array<string | null> = [],
-  scope?: SourceScope
+  opts: SourceSearchOptions = {}
 ): Promise<SourceSearchResult> {
   const started = Date.now()
   const name = source.meta?.name ?? source.stored.name
   try {
-    const page = await searchSource(source, keyword, { options, filters: scope?.filters }, scope)
-    return { key: source.stored.key, name, comics: toListItems(source, page), ms: Date.now() - started }
+    const page = await searchSource(
+      source,
+      keyword,
+      { options, filters: opts.filters, page: opts.page },
+      { signal: opts.signal }
+    )
+    return {
+      key: source.stored.key,
+      name,
+      comics: toListItems(source, page),
+      maxPage: page.maxPage,
+      ms: Date.now() - started,
+    }
   } catch (error) {
     if (isAbortError(error)) throw error
     return {

@@ -1,20 +1,15 @@
 import {
-  AbortController,
   HStack,
   Navigation,
-  ProgressView,
   ScrollView,
-  Spacer,
-  Text,
   VStack,
   ZStack,
   useEffect,
-  useRef,
   useState,
+  type AbortSignal,
 } from "scripting"
 
 import type { ComicListItem } from "../../engine/adapt"
-import { isAbortError } from "../../engine/http"
 import { comicLibrary } from "../../app/services"
 import { loadSearchSelections, saveSearchSelection } from "../../app/searchOptions"
 import { applyFilterDraft, filterEntries, filterPayload, loadSearchFilters, type SearchFilterSet } from "../../app/searchFilters"
@@ -28,9 +23,11 @@ import { SourceFilterBar, SourceFilterSheet } from "../../components/SourceFilte
 import { Chip } from "../../design/chip"
 import type { FilterControl } from "../../design/filterEntries"
 import { scrollTopBar } from "../../design/glass"
-import { EmptyState, NoticeBanner } from "../../design/status"
+import { EmptyState, ListFooter, NoticeBanner } from "../../design/status"
 import { pageInsets } from "../../design/tokens"
 import { SearchFilterSheet } from "../search/SearchFilterSheet"
+import type { PageChunk } from "./PagedList"
+import { usePagedList } from "./usePagedList"
 
 function customOptionCount(rows: SearchOptionRow[], values: SearchOptionValue[]): number {
   return rows.filter(
@@ -43,13 +40,11 @@ function customOptionCount(rows: SearchOptionRow[], values: SearchOptionValue[])
 export function SourceSearchResults({ sourceKey, term }: { sourceKey: string; term: string }) {
   const library = comicLibrary()
   useSubscription(subscribeLocale)
-  const [hits, setHits] = useState<ComicListItem[] | null>(null)
-  const [searching, setSearching] = useState(false)
-  const [error, setError] = useState("")
-  const [attempt, setAttempt] = useState(0)
-  const [filters, setFilters] = useState<SearchFilterSet | null>(null)
+  const [loadedFilters, setLoadedFilters] = useState<SearchFilterSet | null>(null)
+  const [filtersFor, setFiltersFor] = useState("")
   const [selections, setSelections] = useState<Record<string, Array<string | null>>>(loadSearchSelections())
-  const run = useRef({ id: 0, controller: null as AbortController | null })
+  const paged = usePagedList<ComicListItem, number>()
+  const state = paged.state
 
   const optionRows = library.source(sourceKey)?.searchOptions ?? []
   const optionValues = decodeSearchOptions(optionRows, selections[sourceKey])
@@ -79,58 +74,47 @@ export function SourceSearchResults({ sourceKey, term }: { sourceKey: string; te
 
   useEffect(() => {
     let alive = true
-    setFilters(null)
+    setLoadedFilters(null)
+    setFiltersFor("")
+    paged.reset({ cursor: null, fetch: null })
     const source = findSource(sourceKey)
-    if (!source) return
+    if (!source) {
+      setFiltersFor(sourceKey)
+      return
+    }
     void (async () => {
+      let next: SearchFilterSet | null = null
       try {
-        const next = await loadSearchFilters(source)
-        if (!alive || !next) return
-        setFilters(next)
+        next = await loadSearchFilters(source)
       } catch {
+        next = null
       }
+      if (!alive) return
+      setLoadedFilters(next)
+      setFiltersFor(sourceKey)
     })()
     return () => {
       alive = false
     }
   }, [sourceKey])
 
+  const ready = filtersFor === sourceKey
+  const filters = ready ? loadedFilters : null
   const entries = filters ? filterEntries(filters) : []
   const payload = filters ? filterPayload(filters) : []
   const filterKey = JSON.stringify(payload)
 
+  async function fetchPage(page: number, signal: AbortSignal): Promise<PageChunk<ComicListItem, number>> {
+    const result = await library.searchSource(sourceKey, term, optionRequest, { signal, filters: payload, page })
+    if (result.error) throw new Error(result.error)
+    const next = result.maxPage != null ? (page < result.maxPage ? page + 1 : null) : page + 1
+    return { items: result.comics, next, declared: result.maxPage != null }
+  }
+
   useEffect(() => {
-    const id = ++run.current.id
-    const current = () => run.current.id === id
-    run.current.controller?.abort()
-    const controller = new AbortController()
-    run.current.controller = controller
-    setSearching(true)
-    setError("")
-    void (async () => {
-      try {
-        const result = await library.searchSource(sourceKey, term, optionRequest, {
-          signal: controller.signal,
-          filters: payload,
-        })
-        if (!current()) return
-        setError(result.error ?? "")
-        setHits(result.comics)
-      } catch (failure: unknown) {
-        if (!current() || isAbortError(failure)) return
-        setError(failure instanceof Error ? failure.message : String(failure))
-        setHits([])
-      } finally {
-        if (current()) {
-          setSearching(false)
-          run.current.controller = null
-        }
-      }
-    })()
-    return (): void => {
-      run.current.controller?.abort()
-    }
-  }, [sourceKey, term, attempt, filterKey, optionKey])
+    if (!ready) return
+    paged.reset({ cursor: 1, fetch: fetchPage })
+  }, [sourceKey, term, optionKey, filterKey, ready])
 
   async function openFilters() {
     if (!filters) return
@@ -140,7 +124,7 @@ export function SourceSearchResults({ sourceKey, term }: { sourceKey: string; te
         <ThemedNavigationStack>
           <SourceFilterSheet
             entries={filterEntries(current)}
-            onApply={draft => setFilters(applyFilterDraft(current, draft))}
+            onApply={draft => setLoadedFilters(applyFilterDraft(current, draft))}
           />
         </ThemedNavigationStack>
       ),
@@ -150,7 +134,7 @@ export function SourceSearchResults({ sourceKey, term }: { sourceKey: string; te
 
   function applyValue(id: string, control: FilterControl) {
     if (!filters) return
-    setFilters(applyFilterDraft(filters, { [id]: control }))
+    setLoadedFilters(applyFilterDraft(filters, { [id]: control }))
   }
 
   function filterBar() {
@@ -176,22 +160,22 @@ export function SourceSearchResults({ sourceKey, term }: { sourceKey: string; te
   }
 
   function body() {
-    if (error) {
-      return (
-        <VStack spacing={12} padding={{ top: 40, horizontal: pageInsets.horizontal }} frame={{ maxWidth: "infinity" }}>
-          <NoticeBanner tone="error" text={error} />
-          <Chip text={t("browse.refresh")} icon="arrow.clockwise" onTap={() => setAttempt(current => current + 1)} />
-        </VStack>
-      )
-    }
-    if (hits === null || (searching && hits.length === 0)) {
+    if (!ready || state.phase === "loading") {
       return (
         <ScrollView scrollDisabled={true}>
           <ComicGridSkeleton />
         </ScrollView>
       )
     }
-    if (hits.length === 0) {
+    if (state.phase === "error") {
+      return (
+        <VStack spacing={12} padding={{ top: 40, horizontal: pageInsets.horizontal }} frame={{ maxWidth: "infinity" }}>
+          <NoticeBanner tone="error" text={state.error} />
+          <Chip text={t("browse.refresh")} icon="arrow.clockwise" onTap={() => paged.retryInitial()} />
+        </VStack>
+      )
+    }
+    if (state.phase === "empty") {
       return <EmptyState variant="page" icon="magnifyingglass" title={t("browse.noResults")} />
     }
     return (
@@ -203,17 +187,11 @@ export function SourceSearchResults({ sourceKey, term }: { sourceKey: string; te
             if (Keyboard.visible) Keyboard.hide()
           }}
         >
-          {}
-          {searching ? (
-            <HStack spacing={8} padding={{ horizontal: pageInsets.horizontal, top: 10 }} frame={{ maxWidth: "infinity" }}>
-              <ProgressView />
-              <Text font="caption" foregroundStyle="secondaryLabel">
-                {t("browse.searching")}
-              </Text>
-              <Spacer />
-            </HStack>
-          ) : null}
-          <ComicGridLayout entries={hits.map(comic => ({ sourceKey, comic }))} />
+          <ComicGridLayout
+            entries={state.items.map(comic => ({ sourceKey, comic }))}
+            onLastAppear={state.more === "idle" ? () => paged.loadMore() : undefined}
+          />
+          <ListFooter loading={state.more !== "done"} error={state.moreError} onRetry={paged.retryMore} />
         </VStack>
       </ScrollView>
     )

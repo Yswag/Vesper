@@ -104,7 +104,7 @@ import {
   type RankingOption,
   type SourceHandle,
 } from "../sources/runner"
-import { searchAll, searchOne, type SearchProgress, type SourceSearchResult } from "../sources/search"
+import { searchAll, searchOne, type SearchProgress, type SourceSearchOptions, type SourceSearchResult } from "../sources/search"
 import { searchOptionRows, type SearchOptionRow } from "../sources/searchOptions"
 import { createOfflineSession, isOfflineReadable } from "./offlineReading"
 
@@ -340,7 +340,7 @@ export interface ComicLibrary {
     sourceKey: string,
     keyword: string,
     options: Array<string | null>,
-    opts?: { signal?: AbortSignal; filters?: unknown[] }
+    opts?: SourceSearchOptions
   ): Promise<SourceSearchResult>
   explore(sourceKey: string): Promise<ExploreEntry[]>
   hasHome(sourceKey: string): boolean
@@ -913,7 +913,11 @@ export function createComicLibrary(): ComicLibrary {
       ),
 
     searchSource: (sourceKey, keyword, options, opts) =>
-      searchOne(requireSource(sourceKey), keyword, options, { signal: opts?.signal, filters: opts?.filters }),
+      searchOne(requireSource(sourceKey), keyword, options, {
+        signal: opts?.signal,
+        filters: opts?.filters,
+        page: opts?.page,
+      }),
 
     explore: async sourceKey => {
       const { handle } = handleOf(sourceKey)

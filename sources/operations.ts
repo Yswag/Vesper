@@ -72,7 +72,6 @@ export type Relogin = (source: InstalledSource) => Promise<ReloginOutcome>
 
 export interface SourceScope {
   signal?: AbortSignal
-  filters?: unknown[]
   background?: boolean
   fresh?: boolean
 }
