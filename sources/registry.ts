@@ -188,27 +188,31 @@ function loadVenera(rawEntry: store.StoredSource): InstalledSource {
     return { stored: entry, enabled, error: t("sources.codeMissing") }
   }
   try {
-    const loaded = loadSource(
-      code,
-      createHostContext(entry.key, {
-        settings: entry.settings ?? {},
-        locale: sourceLocale(),
-        loggedIn: entry.loggedIn === true,
-        ui: hostUI,
-      })
-    )
-    const { defaults, specs } = extractSettings(loaded.instance, text => sourceText(loaded.instance, text))
-    const merged = mergeSettings(defaults, entry.settings)
+    const build = (settings: Record<string, unknown>) =>
+      loadSource(
+        code,
+        createHostContext(entry.key, {
+          settings,
+          locale: sourceLocale(),
+          loggedIn: entry.loggedIn === true,
+          ui: hostUI,
+        })
+      )
+    const loaded = build(entry.settings ?? {})
+    const { specs } = extractSettings(loaded.instance, text => sourceText(loaded.instance, text))
+    const merged = mergeSettings(specs, entry.settings)
+    let current = loaded
     if (JSON.stringify(merged) !== JSON.stringify(entry.settings ?? {})) {
       store.updateSettings(entry.key, merged)
       entry = { ...entry, settings: merged }
+      current = build(merged)
     }
     return {
       stored: entry,
       enabled,
-      instance: loaded.instance,
-      meta: loaded.meta,
-      capabilities: loaded.capabilities,
+      instance: current.instance,
+      meta: current.meta,
+      capabilities: current.capabilities,
       settingsSpecs: specs,
     }
   } catch (error) {
@@ -372,9 +376,10 @@ export function installSourceCode(code: string, origin: string | null, expectedK
   if (expectedKey && probe.meta.key !== expectedKey) {
     throw new Error(t("sources.catalog.keyMismatch", { expected: expectedKey, actual: probe.meta.key }))
   }
-  const existed = store.hasSource(probe.meta.key)
-  const { defaults } = extractSettings(probe.instance)
-  const settings = mergeSettings(defaults, store.getSource(probe.meta.key)?.settings)
+  const existing = store.getSource(probe.meta.key)
+  const existed = existing !== undefined
+  const { specs } = extractSettings(probe.instance)
+  const settings = mergeSettings(specs, existing?.settings)
   store.saveSource(
     {
       key: probe.meta.key,
@@ -384,6 +389,8 @@ export function installSourceCode(code: string, origin: string | null, expectedK
       homeUrl: probe.meta.url,
       origin,
       settings,
+      ...(existing?.loggedIn !== undefined ? { loggedIn: existing.loggedIn } : {}),
+      ...(existing?.accountName !== undefined ? { accountName: existing.accountName } : {}),
     },
     code
   )

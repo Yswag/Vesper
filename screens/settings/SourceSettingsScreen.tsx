@@ -29,6 +29,11 @@ function specStyle(type: string): { icon: string } {
   return SPEC_STYLE[type] ?? SPEC_STYLE.input
 }
 
+export function settingValue(spec: SettingSpec | undefined, value: unknown): unknown {
+  if (spec?.type === "switch") return value === true
+  return String(value).trim()
+}
+
 export function SourceSettingsScreen({ sourceKey }: { sourceKey: string }) {
   useSubscription(subscribeLocale)
   const [source, setSource] = useState<InstalledSource | undefined>(undefined)
@@ -62,9 +67,9 @@ export function SourceSettingsScreen({ sourceKey }: { sourceKey: string }) {
 
   function apply(id: string, value: unknown) {
     const spec = specs.find(item => item.id === id)
-    const raw = String(value).trim()
-    if (spec) {
-      const error = validate(spec, raw)
+    const next = settingValue(spec, value)
+    if (spec && typeof next === "string") {
+      const error = validate(spec, next)
       if (error) {
         setStatus({
           kind: "error",
@@ -73,7 +78,12 @@ export function SourceSettingsScreen({ sourceKey }: { sourceKey: string }) {
         return
       }
     }
-    updateSourceSetting(sourceKey, id, raw)
+    updateSourceSetting(sourceKey, id, next)
+    setDraft(current => {
+      const copy = { ...current }
+      delete copy[id]
+      return copy
+    })
     refresh()
     setStatus({ kind: "ready", text: t("settings.sourceSettings.saved") })
   }

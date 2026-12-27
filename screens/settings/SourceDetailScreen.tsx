@@ -15,6 +15,7 @@ import {
   reloadRegistry,
   setSourceEnabled,
   sourceKindOf,
+  subscribeSources,
   uninstallSource,
   type InstalledSource,
   type SourceKind,
@@ -41,6 +42,8 @@ export function SourceDetailScreen({ sourceKey }: { sourceKey: string }) {
     setSource(findSource(sourceKey))
     setLoaded(true)
   }, [sourceKey])
+
+  useEffect(() => subscribeSources(() => setSource(findSource(sourceKey))), [sourceKey])
 
   if (!loaded) {
     return (
