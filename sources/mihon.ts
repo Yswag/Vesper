@@ -12,6 +12,7 @@ import {
   resetSourceHost,
   runSourceExclusive,
   sourceQueuedCalls,
+  sourceWorkerEpochOf,
   takeSourceChallenge,
   type MihonLoadTimings,
   type SourceChallenge,
@@ -161,9 +162,10 @@ async function attemptWithHealing<T>(apkKey: string, op: string, attempt: () => 
     return await attempt()
   } catch (failure) {
     if (!isSourceHostError(failure)) throw failure
-    const scope = isSourceWorkerError(failure) ? `${apkKey} 的 worker` : "宿主頁面"
+    const sourceScoped = isSourceWorkerError(failure)
+    const scope = sourceScoped ? `${apkKey} 的 worker` : "宿主頁面"
     log("warning", "mihon", `${apkKey} 的 ${op} 失敗（${messageOf(failure)}），重建${scope}後重試一次`)
-    if (isSourceWorkerError(failure)) await dropSource(apkKey)
+    if (sourceScoped) await dropSource(apkKey, sourceWorkerEpochOf(failure))
     else await resetSourceHost()
     return await attempt()
   }

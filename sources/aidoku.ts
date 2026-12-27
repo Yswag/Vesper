@@ -15,6 +15,7 @@ import {
   resetSourceHost,
   runSourceExclusive,
   setSourceSettingWriter,
+  sourceWorkerEpochOf,
   takeSourceChallenge,
   type AidokuImageProcessors,
   type AidokuPackage,
@@ -707,7 +708,15 @@ export function resetSettings(key: string): void {
 
 class AidokuUnavailableError extends Error {}
 
-class SourceLoadError extends Error {}
+class SourceLoadError extends Error {
+  readonly cause?: unknown
+
+  constructor(message: string, cause?: unknown) {
+    super(message)
+    this.name = "SourceLoadError"
+    this.cause = cause
+  }
+}
 
 const failures = new Map<string, string>()
 
@@ -783,7 +792,8 @@ async function initializeGuarded(key: string): Promise<void> {
   try {
     await initializeAidokuSource(key)
   } catch (failure) {
-    throw new SourceLoadError(messageOf(failure))
+    if (isSourceHostError(failure)) throw failure
+    throw new SourceLoadError(messageOf(failure), failure)
   }
 }
 
@@ -801,7 +811,8 @@ async function ensureLoaded(source: InstalledSource): Promise<void> {
   try {
     loaded = await loadAidokuPackage(payload, key)
   } catch (failure) {
-    throw new SourceLoadError(messageOf(failure))
+    if (isSourceHostError(failure)) throw failure
+    throw new SourceLoadError(messageOf(failure), failure)
   }
   await initializeGuarded(key)
   initialized.add(key)
@@ -812,6 +823,11 @@ async function ensureLoaded(source: InstalledSource): Promise<void> {
 
 function shouldHeal(failure: unknown): boolean {
   return isSourceHostError(failure) || failure instanceof SourceLoadError
+}
+
+function workerEpochOf(failure: unknown): number | undefined {
+  if (failure instanceof SourceLoadError) return sourceWorkerEpochOf(failure.cause)
+  return sourceWorkerEpochOf(failure)
 }
 
 async function withHealing<T>(
@@ -836,10 +852,11 @@ async function withHealing<T>(
     return await attempt()
   } catch (failure) {
     if (!shouldHeal(failure)) throw failure
-    const scope = isSourceWorkerError(failure) ? `${key} 的 worker` : "宿主頁面"
+    const sourceScoped = isSourceWorkerError(failure) || failure instanceof SourceLoadError
+    const scope = sourceScoped ? `${key} 的 worker` : "宿主頁面"
     log("warning", "aidoku", `${key} 的 ${step} 失敗（${messageOf(failure)}），重建${scope}後重試一次`)
     initialized.delete(key)
-    if (isSourceWorkerError(failure)) await dropSource(key)
+    if (sourceScoped) await dropSource(key, workerEpochOf(failure))
     else await resetSourceHost()
     try {
       return await attempt()

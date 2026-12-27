@@ -6,6 +6,7 @@ let nextId = 1
 const workers = new Map()
 /** 這個源用哪一種 worker（載入時由宿主決定；回收後重建仍然用它）。 */
 const kinds = new Map()
+const epochs = new Map()
 
 function workerScript(sourceKey) {
   return kinds.get(sourceKey) === "mihon" ? "/mihon/worker.js" : "/worker.js"
@@ -13,12 +14,13 @@ function workerScript(sourceKey) {
 
 function ensureWorker(sourceKey) {
   const script = workerScript(sourceKey)
+  const epoch = epochs.get(sourceKey)
   const existing = workers.get(sourceKey)
-  if (existing && existing.script === script) return existing
+  if (existing && existing.script === script && existing.epoch === epoch) return existing
   if (existing) dropEntry(existing)
 
   const worker = new Worker(script, { type: "module" })
-  const entry = { worker, pending: new Map(), dead: false, script, key: sourceKey, pendingJobs: 0 }
+  const entry = { worker, pending: new Map(), dead: false, script, key: sourceKey, pendingJobs: 0, epoch }
   worker.onmessage = (event) => {
     const message = event.data
     // worker 自己回報背景 job 還有幾個：宿主靠它排回收順序。
@@ -59,7 +61,9 @@ function ensureWorker(sourceKey) {
 function dropEntry(entry) {
   entry.dead = true
   entry.pendingJobs = 0
-  for (const waiter of entry.pending.values()) waiter.reject(new Error("worker dropped"))
+  const error = new Error("worker dropped")
+  error.fatal = true
+  for (const waiter of entry.pending.values()) waiter.reject(error)
   entry.pending.clear()
   try {
     entry.worker.terminate()
@@ -95,11 +99,12 @@ function send(sourceKey, message, transfer) {
   })
 }
 
-function report(taskId, sourceKey, ok, value, error, fatal, javaStack) {
+function report(taskId, sourceKey, workerEpoch, ok, value, error, fatal, javaStack) {
   try {
     window.webkit.messageHandlers.sourceResult.postMessage({
       id: taskId,
       sourceKey,
+      workerEpoch,
       ok,
       value,
       error,
@@ -188,12 +193,14 @@ async function dispatch(sourceKey, kind, payload) {
 
 function start(taskId, sourceKey, kind, payload, workerKind) {
   if (workerKind) kinds.set(sourceKey, workerKind)
+  const workerEpoch = epochs.get(sourceKey)
   dispatch(sourceKey, kind, payload).then(
-    (value) => report(taskId, sourceKey, true, value, undefined, false),
+    (value) => report(taskId, sourceKey, workerEpoch, true, value, undefined, false),
     (error) =>
       report(
         taskId,
         sourceKey,
+        workerEpoch,
         false,
         undefined,
         String((error && error.message) || error),
@@ -205,6 +212,10 @@ function start(taskId, sourceKey, kind, payload, workerKind) {
 }
 
 window.__sourceHost = {
+  setWorkerEpoch(sourceKey, epoch) {
+    epochs.set(sourceKey, epoch)
+    return true
+  },
   startLoad(taskId, sourceKey, settings) {
     return start(taskId, sourceKey, "load", { settings })
   },
