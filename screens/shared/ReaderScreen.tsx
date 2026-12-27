@@ -112,6 +112,7 @@ export interface ReaderProps {
   comicCover?: string
   initialPage?: number
   viewer?: SourceViewer
+  onChapterChange?: (epId: string) => void
 }
 
 type ReaderLayout = {
@@ -381,6 +382,7 @@ function ReaderContent({
   comicCover,
   initialPage,
   viewer,
+  onChapterChange,
   viewport,
   safeAreaInsets,
   hudVisible,
@@ -390,11 +392,17 @@ function ReaderContent({
   const dismiss = Navigation.useDismiss()
   const [session, setSession] = useState<ChapterSession | undefined>(undefined)
   const sessionEpId = useRef<string | null>(null)
+  const adoptedSession = useRef<{ epId: string; session: ChapterSession } | null>(null)
   const [followups, setFollowups] = useState<FollowupChapter[]>([])
   const followupsRef = useRef<FollowupChapter[]>([])
   const [focusEpId, setFocusEpId] = useState(epId)
   const focusEpRef = useRef(epId)
   focusEpRef.current = focusEpId
+  const onChapterChangeRef = useRef(onChapterChange)
+  onChapterChangeRef.current = onChapterChange
+  useEffect(() => {
+    onChapterChangeRef.current?.(focusEpId)
+  }, [focusEpId])
   const loadingNext = useRef<string | null>(null)
   const failedPreload = useRef<Set<string>>(new Set())
   const chainOnRef = useRef(false)
@@ -511,8 +519,10 @@ function ReaderContent({
   const seamlessHold = useRef(0)
 
   const [zoomed, setZoomed] = useState(false)
+  const zoomedRef = useRef(false)
   const [zoomEpoch, setZoomEpoch] = useState(0)
   const handleZoomChange = useCallback((value: boolean) => {
+    zoomedRef.current = value
     setZoomed(value)
     if (value) {
       turnTarget.current = null
@@ -520,7 +530,8 @@ function ReaderContent({
     }
   }, [])
   function releaseZoom() {
-    if (!zoomed) return
+    if (!zoomedRef.current) return
+    zoomedRef.current = false
     setZoomed(false)
     setZoomEpoch(epoch => epoch + 1)
   }
@@ -553,46 +564,66 @@ function ReaderContent({
     let opened: ChapterSession | undefined
     failedPreload.current.clear()
     resetScrollReports()
-    setSession(undefined)
-    setStatus({ kind: "loading" })
-    setLeadingPage(restoringEntry ? entryRestore : null)
-    restored.current = !restoringEntry
-    void (async () => {
-      try {
-        const result = await comicLibrary().chapter(
-          { sourceKey, comicId, epId: currentEpId },
-          { preferCachedList: true }
-        )
-        opened = result
-        if (!alive) {
-          result.dispose()
-          return
-        }
-        sessionEpId.current = currentEpId
-        result.warm(restoringEntry && entryPage.current !== undefined ? entryPage.current : 0)
-        const wanted = restoringEntry ? entryPage.current : undefined
-        const target = wanted !== undefined && wanted > 0 && wanted < result.pageCount ? wanted : null
-        pendingScroll.current = target
-        anchorSlotId.current = null
-        setLeadingPage(target)
-        setSession(result)
-        result.setHardwareSharpen(settingsRef.current.hardwareSharpen)
-        setStatus(result.pageCount === 0 ? { kind: "empty" } : null)
-        if (target === null) {
-          restored.current = true
-        } else {
-          clearGate(restoreTimer)
-          restoreTimer.current = setTimeout(() => {
-            restoreTimer.current = null
-            if (alive) restored.current = true
-          }, 800)
-        }
-      } catch (error) {
-        if (alive) {
-          setStatus({ kind: "error", message: error instanceof Error ? error.message : String(error) })
-        }
+    const takeover = adoptedSession.current
+    adoptedSession.current = null
+    if (takeover && takeover.epId === currentEpId) {
+      opened = takeover.session
+      sessionEpId.current = currentEpId
+      setSession(opened)
+      opened.setHardwareSharpen(settingsRef.current.hardwareSharpen)
+      setStatus(opened.pageCount === 0 ? { kind: "empty" } : null)
+      clearGate(restoreTimer)
+      if (restoringEntry && entryRestore !== null) {
+        restored.current = false
+        restoreTimer.current = setTimeout(() => {
+          restoreTimer.current = null
+          if (alive) restored.current = true
+        }, 800)
+      } else {
+        restored.current = true
       }
-    })()
+    } else {
+      setSession(undefined)
+      setStatus({ kind: "loading" })
+      setLeadingPage(restoringEntry ? entryRestore : null)
+      restored.current = !restoringEntry
+      void (async () => {
+        try {
+          const result = await comicLibrary().chapter(
+            { sourceKey, comicId, epId: currentEpId },
+            { preferCachedList: true }
+          )
+          opened = result
+          if (!alive) {
+            result.dispose()
+            return
+          }
+          sessionEpId.current = currentEpId
+          result.warm(restoringEntry && entryPage.current !== undefined ? entryPage.current : 0)
+          const wanted = restoringEntry ? entryPage.current : undefined
+          const target = wanted !== undefined && wanted > 0 && wanted < result.pageCount ? wanted : null
+          pendingScroll.current = target
+          anchorSlotId.current = null
+          setLeadingPage(target)
+          setSession(result)
+          result.setHardwareSharpen(settingsRef.current.hardwareSharpen)
+          setStatus(result.pageCount === 0 ? { kind: "empty" } : null)
+          if (target === null) {
+            restored.current = true
+          } else {
+            clearGate(restoreTimer)
+            restoreTimer.current = setTimeout(() => {
+              restoreTimer.current = null
+              if (alive) restored.current = true
+            }, 800)
+          }
+        } catch (error) {
+          if (alive) {
+            setStatus({ kind: "error", message: error instanceof Error ? error.message : String(error) })
+          }
+        }
+      })()
+    }
     return () => {
       alive = false
       clearGate(restoreTimer)
@@ -613,7 +644,8 @@ function ReaderContent({
   useEffect(() => {
     if (!session) return
     return session.subscribeOutdated(() => {
-      const page = focusEpRef.current === currentEpId ? leadingPageRef.current : null
+      if (focusEpRef.current !== currentEpId) return
+      const page = leadingPageRef.current
       entryEpId.current = currentEpId
       entryPage.current = page ?? undefined
       entryPending.current = true
@@ -682,13 +714,13 @@ function ReaderContent({
     setShowChapterSheet(false)
     if (chapters.find(chapter => chapter.id === id)?.locked) return
     if (chainOnRef.current && (id === currentEpId || followupsRef.current.some(item => item.epId === id))) {
+      releaseZoom()
       if (id === focusEpRef.current) return
+      const slot = slotsRef.current.firstSlotOf(id, 0)
+      if (slot < 0) return
       focusEpRef.current = id
       setFocusEpId(id)
       setLeadingPage(0)
-      const slot = slotsRef.current.firstSlotOf(id, 0)
-      if (slot < 0) return
-      releaseZoom()
       if (paginated) holdSlot(slot)
       scrollToSlot(slot)
       return
@@ -699,7 +731,7 @@ function ReaderContent({
     focusEpRef.current = id
     setFocusEpId(id)
     entryPending.current = false
-    setZoomed(false)
+    releaseZoom()
     clearGate(restoreTimer)
     clearGate(scrubTimer)
     clearGate(turnTimer)
@@ -972,6 +1004,7 @@ function ReaderContent({
       setFocusEpId(currentEpId)
       setLeadingPage(0)
     }
+    syncContinuousRef.current()
   }, [chainOn, currentEpId])
 
   const splitActive = paginated && settings.splitWide
@@ -1054,28 +1087,68 @@ function ReaderContent({
 
   const [renderGeneration, setRenderGeneration] = useState(0)
 
+  function switchView(page: number) {
+    releaseZoom()
+    clearGate(turnTimer)
+    clearGate(scrubTimer)
+    turnTarget.current = null
+    scrubTarget.current = null
+    resetScrollReports()
+    setLeadingPage(page)
+    pendingScroll.current = page
+    anchorSlotId.current = null
+    clearGate(restoreTimer)
+    if (page > 0) {
+      restored.current = false
+      restoreTimer.current = setTimeout(() => {
+        restoreTimer.current = null
+        restored.current = true
+      }, 800)
+    } else {
+      restored.current = true
+    }
+  }
+
+  function promoteFollowup(entry: FollowupChapter, page: number, hardwareSharpen: boolean) {
+    const others = followupsRef.current.filter(item => item.epId !== entry.epId)
+    followupsRef.current = []
+    setFollowups([])
+    for (const item of others) item.session.dispose()
+    entry.session.setHardwareSharpen(hardwareSharpen)
+    adoptedSession.current = { epId: entry.epId, session: entry.session }
+    entryEpId.current = entry.epId
+    entryPage.current = page
+    entryPending.current = true
+    sessionEpId.current = entry.epId
+    focusEpRef.current = entry.epId
+    setSession(entry.session)
+    setCurrentEpId(entry.epId)
+  }
+
+  function applySettingsChange(next: ReaderSettings) {
+    const modeChanged = next.mode !== settings.mode || next.direction !== settings.direction
+    const chainEnding = settings.seamlessNext && !next.seamlessNext
+    if (!modeChanged && !chainEnding) return
+    const page = displayedPage() ?? leadingPageRef.current ?? 0
+    const promoted = chainEnding ? followupsRef.current.find(item => item.epId === focusEpRef.current) : undefined
+    if (chainEnding) {
+      if (promoted) promoteFollowup(promoted, page, next.hardwareSharpen)
+      else disposeFollowups()
+    }
+    if (modeChanged || promoted) {
+      switchView(page)
+      return
+    }
+    releaseZoom()
+    clearGate(turnTimer)
+    clearGate(scrubTimer)
+    turnTarget.current = null
+    scrubTarget.current = null
+  }
+
   function updateSettings(patch: Partial<ReaderSettings>) {
     const next = { ...settings, ...patch }
-    if (next.mode !== settings.mode || next.direction !== settings.direction) {
-      const page = displayedPage() ?? leadingPageRef.current ?? 0
-      clearGate(turnTimer)
-      clearGate(scrubTimer)
-      turnTarget.current = null
-      scrubTarget.current = null
-      setZoomed(false)
-      resetScrollReports()
-      setLeadingPage(page)
-      pendingScroll.current = page
-      anchorSlotId.current = null
-      if (page > 0) {
-        restored.current = false
-        clearGate(restoreTimer)
-        restoreTimer.current = setTimeout(() => {
-          restoreTimer.current = null
-          restored.current = true
-        }, 800)
-      }
-    }
+    applySettingsChange(next)
     setSettings(next)
     if (perComic) savePerComicSettings(scope, next)
     else if (!viewer) setReaderSettings(next)
@@ -1095,6 +1168,7 @@ function ReaderContent({
     clearPerComicSettings(scope)
     setPerComic(false)
     const fallback = resolveReaderSettings(scope, viewer).settings
+    applySettingsChange(fallback)
     setSettings(fallback)
     if (session) {
       session.setHardwareSharpen(fallback.hardwareSharpen)
@@ -1321,7 +1395,7 @@ function ReaderContent({
                     const indexes = (ids as string[])
                       .map(value => slotsRef.current.indexOf(value))
                       .filter(value => value >= 0)
-                    if (tracksEnd && indexes.length > 0) {
+                    if (!paginated && indexes.length > 0) {
                       visiblePages.current = { first: Math.min(...indexes), last: Math.max(...indexes) }
                     }
                     if (!restored.current) return

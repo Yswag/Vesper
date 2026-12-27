@@ -15,11 +15,12 @@ export function resumeFallbackOf(chapters: ReaderChapter[], epId: string): Reade
   return fallback
 }
 
-function ResumeReader({ chapters: initialChapters, initialPage, ...props }: ReaderProps) {
+export function ResumeReader({ chapters: initialChapters, initialPage, ...props }: ReaderProps) {
   const [chapters, setChapters] = useState(initialChapters)
   const [target, setTarget] = useState({ epId: props.epId, page: initialPage })
   const targetRef = useRef(target)
   targetRef.current = target
+  const focusRef = useRef(props.epId)
   const { sourceKey, comicId } = props
 
   useEffect(() => {
@@ -31,18 +32,24 @@ function ResumeReader({ chapters: initialChapters, initialPage, ...props }: Read
         if (!alive) return
         const fresh = mergeChapterList(library.readerChapters(page), sourceKey, comicId)
         if (fresh.length === 0) return
-        const current = targetRef.current.epId
+        const current = focusRef.current
+        const keepCurrent = () =>
+          setChapters(previous => {
+            if (fresh.some(chapter => chapter.id === current)) return fresh
+            const kept = previous.find(chapter => chapter.id === current)
+            return kept ? [kept, ...fresh] : previous
+          })
+        if (current !== targetRef.current.epId) {
+          keepCurrent()
+          return
+        }
         const fallback = resumeFallbackOf(fresh, current)
         if (fallback) {
           setTarget({ epId: fallback.id, page: undefined })
           setChapters(fresh)
           return
         }
-        setChapters(previous => {
-          if (fresh.some(chapter => chapter.id === current)) return fresh
-          const kept = previous.find(chapter => chapter.id === current)
-          return kept ? [kept, ...fresh] : fresh
-        })
+        keepCurrent()
       })
       .catch(() => {})
     return () => {
@@ -52,11 +59,14 @@ function ResumeReader({ chapters: initialChapters, initialPage, ...props }: Read
 
   return (
     <ReaderScreen
-      key={target.epId}
       {...props}
+      key={target.epId}
       epId={target.epId}
       initialPage={target.page}
       chapters={chapters}
+      onChapterChange={epId => {
+        focusRef.current = epId
+      }}
     />
   )
 }
