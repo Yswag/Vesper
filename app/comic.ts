@@ -40,7 +40,7 @@ import {
   type PageFrame,
   type PageRender,
 } from "../engine/pagefiles"
-import { cachedPageList, openChapterCache, sweepPageCache } from "../engine/pagecache"
+import { cachedPageList, createActiveChapters, openChapterCache, sweepPageCache } from "../engine/pagecache"
 import { createEmitter } from "../engine/emitter"
 import { readBytes } from "../engine/fs"
 import { createPageCache } from "../engine/pageimages"
@@ -622,7 +622,7 @@ export function createComicLibrary(): ComicLibrary {
     }
   }
 
-  let activeChapterDir: string | null = null
+  const activeChapters = createActiveChapters()
   const refreshedLists = new Map<string, string[]>()
 
   async function openChapter(ref: ChapterRef, opts?: { preferCachedList?: boolean }): Promise<ChapterSession> {
@@ -643,11 +643,10 @@ export function createComicLibrary(): ComicLibrary {
     const chapterCache = openChapterCache(key, openedKeys)
     const renderDir = chapterCache.dir
     const pageIndex = chapterCache.pages
-    activeChapterDir = renderDir
     let sweepAfterFirstPage: (() => void) | null = () => {
       sweepAfterFirstPage = null
       setTimeout(() => {
-        void sweepPageCache(() => activeChapterDir, {
+        void sweepPageCache(() => activeChapters.list(), {
           chapters: getPageCacheChapters(),
           bytes: getPageCacheBytes(),
         })
@@ -834,7 +833,8 @@ export function createComicLibrary(): ComicLibrary {
       )
     }
 
-    return {
+    let releaseActive: () => void = () => {}
+    const session: ChapterSession = {
       ref,
       title: ref.epId,
       comicTitle: "",
@@ -874,10 +874,12 @@ export function createComicLibrary(): ComicLibrary {
         pageCache.clear()
         chapterCache.close()
         pageIndex.clear()
-        if (activeChapterDir === renderDir) activeChapterDir = null
+        releaseActive()
       },
       dropCache: () => pageCache.dropBytes(),
     }
+    releaseActive = activeChapters.hold(renderDir)
+    return session
   }
 
   let handoff: {

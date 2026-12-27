@@ -183,7 +183,8 @@ const liveDirs = new Set<string>()
 let sequence = 0
 
 export function openRenderDir(epId: string, root: string = readerRenderRoot()): string {
-  const dir = join(root, `${epId || "page"}-${++sequence}`)
+  const tag = epId ? Convert.hexEncode(Convert.md5(Convert.encodeUtf8(epId))).slice(0, 16) : "page"
+  const dir = join(root, `${tag}-${++sequence}`)
   liveDirs.add(dir)
   sweepOrphans(root, dir)
   return dir

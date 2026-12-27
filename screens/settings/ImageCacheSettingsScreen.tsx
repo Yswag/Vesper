@@ -18,7 +18,7 @@ import { CardGroup, PageScroll } from "../../design/layout"
 import { IconRow, SelectRow, rowSeparatorInset } from "../../design/rows"
 import { toneText } from "../../design/tokens"
 import { formatBytes } from "../../engine/format"
-import { clearImageCache, getCacheStats } from "../../engine/imagecache"
+import { autoCleanImageCache, clearImageCache, getCacheStats } from "../../engine/imagecache"
 import { clearPageCache, pageCacheUsage, sweepPageCache } from "../../engine/pagecache"
 import { useSubscription } from "../../app/useSubscription"
 import { subscribe as subscribeLocale, t } from "../../i18n"
@@ -47,6 +47,10 @@ export function ImageCacheSettingsScreen() {
     void sweepPageCache(null, { chapters: getPageCacheChapters(), bytes: getPageCacheMb() * 1024 * 1024 }).then(
       refreshStats
     )
+  }
+
+  function applyThumbLimits() {
+    void autoCleanImageCache().then(refreshStats)
   }
 
   async function handleClearThumbs() {
@@ -125,6 +129,7 @@ export function ImageCacheSettingsScreen() {
             const nextDays = Number(next)
             setMaxAgeDays(nextDays)
             setDays(nextDays)
+            applyThumbLimits()
           }}
         />
         <Divider padding={{ leading: rowSeparatorInset }} />
@@ -137,6 +142,7 @@ export function ImageCacheSettingsScreen() {
             const nextBytes = Number(next)
             setMaxSizeBytes(nextBytes)
             setBytes(nextBytes)
+            applyThumbLimits()
           }}
         />
         <Divider padding={{ leading: rowSeparatorInset }} />

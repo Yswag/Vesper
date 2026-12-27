@@ -179,6 +179,31 @@ export interface PageCacheLimits {
   bytes: number
 }
 
+export interface ActiveChapters {
+  hold(dir: string): () => void
+  list(): string[]
+}
+
+export function createActiveChapters(): ActiveChapters {
+  const counts = new Map<string, number>()
+  return {
+    hold: dir => {
+      counts.set(dir, (counts.get(dir) ?? 0) + 1)
+      let held = true
+      return () => {
+        if (!held) return
+        held = false
+        const left = (counts.get(dir) ?? 0) - 1
+        if (left > 0) counts.set(dir, left)
+        else counts.delete(dir)
+      }
+    },
+    list: () => Array.from(counts.keys()),
+  }
+}
+
+export type PageCacheActive = string | readonly string[] | null | (() => string | readonly string[] | null)
+
 export interface PageCacheSweep {
   removedChapters: number
   freedBytes: number
@@ -187,7 +212,7 @@ export interface PageCacheSweep {
 let sweeping = false
 
 export async function sweepPageCache(
-  activeDir: string | null | (() => string | null),
+  activeDirs: PageCacheActive,
   limits: PageCacheLimits,
   root: string = pageCacheRoot()
 ): Promise<PageCacheSweep> {
@@ -207,7 +232,10 @@ export async function sweepPageCache(
       await yieldToMain()
     }
     chapters.sort((a, b) => b.usedAt - a.usedAt)
-    const active = typeof activeDir === "function" ? activeDir() : activeDir
+    const selected = typeof activeDirs === "function" ? activeDirs() : activeDirs
+    const active = new Set<string>(
+      selected === null ? [] : typeof selected === "string" ? [selected] : selected
+    )
 
     let total = chapters.reduce((sum, item) => sum + item.bytes, 0)
 
@@ -222,7 +250,7 @@ export async function sweepPageCache(
     const oldestDroppable = () => {
       for (let index = chapters.length - 1; index >= 0; index--) {
         const item = chapters[index]
-        if (item.dir === active) continue
+        if (active.has(item.dir)) continue
         chapters.splice(index, 1)
         return item
       }
@@ -236,7 +264,7 @@ export async function sweepPageCache(
       drop(victim)
     }
 
-    if (limits.bytes > 0) {
+    if (limits.bytes > 0 && total > limits.bytes) {
       const target = Math.floor(limits.bytes * 0.8)
       while (total > target) {
         const victim = oldestDroppable()
