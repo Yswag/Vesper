@@ -947,8 +947,11 @@ function statusOf(raw: any): ComicStatus | undefined {
   return STATUS_BY_CODE[Number(raw?.status)]
 }
 
-function contentRatingOf(raw: any): ContentRating | undefined {
-  return RATING_BY_CODE[Number(raw?.contentRating)]
+export function contentRatingOf(raw: any): ContentRating | undefined {
+  const value = raw?.nsfw ?? raw?.contentRating
+  if (value === null || value === undefined || value === "") return undefined
+  if (typeof value === "boolean") return value ? "nsfw" : "safe"
+  return RATING_BY_CODE[Number(value)]
 }
 
 const VIEWER_BY_CODE: Record<number, SourceViewer> = {
@@ -994,11 +997,11 @@ function scanlatorOf(raw: any): string {
 }
 
 function chapterNumberText(value: unknown): string {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return ""
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return ""
   return String(parseFloat(value.toPrecision(6)))
 }
 
-function chapterTitleOf(raw: any, id: string): string {
+export function chapterTitleOf(raw: any, id: string): string {
   const title = typeof raw?.title === "string" ? raw.title.trim() : ""
   const volume = chapterNumberText(raw?.volumeNumber)
   const number = chapterNumberText(raw?.chapterNumber)

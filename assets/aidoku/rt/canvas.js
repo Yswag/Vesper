@@ -269,6 +269,43 @@ function isFontResource(r) {
 }
 // Pending image decode operations
 const pendingDecodes = new Map();
+const trackedResources = new WeakMap();
+function trackResource(store, rid) {
+    if (!store || typeof rid !== "number" || rid <= 0)
+        return rid;
+    let set = trackedResources.get(store);
+    if (!set) {
+        set = new Set();
+        trackedResources.set(store, set);
+    }
+    set.add(rid);
+    return rid;
+}
+function storeTracked(store, value) {
+    return trackResource(store, store.storeStdValue(value));
+}
+export function releaseImageResources(store) {
+    const set = trackedResources.get(store);
+    if (!set)
+        return;
+    trackedResources.delete(store);
+    for (const rid of set) {
+        pendingDecodes.delete(rid);
+        const resource = store.readStdValue(rid);
+        if (resource && typeof resource === "object") {
+            const bitmap = resource.bitmap;
+            if (bitmap && typeof bitmap.close === "function") {
+                try {
+                    bitmap.close();
+                }
+                catch { }
+            }
+            resource.bitmap = null;
+            resource.data = null;
+        }
+        store.forceRemoveStdValue(rid);
+    }
+}
 /**
  * Create an image resource directly from the host side (for processPageImage).
  */
@@ -284,7 +321,7 @@ export async function createHostImage(store, imageData) {
             width: bitmap.width,
             height: bitmap.height,
         };
-        const rid = store.storeStdValue(resource);
+        const rid = storeTracked(store, resource);
         return { rid, width: bitmap.width, height: bitmap.height };
     }
     catch {
@@ -296,7 +333,7 @@ export async function createHostImage(store, imageData) {
             width: 0,
             height: 0,
         };
-        const rid = store.storeStdValue(resource);
+        const rid = storeTracked(store, resource);
         return { rid, width: 0, height: 0 };
     }
 }
@@ -345,8 +382,13 @@ export function createCanvasImports(store) {
                 image.width = bitmap.width;
                 image.height = bitmap.height;
             }
-            pendingDecodes.delete(rid);
+            else if (typeof bitmap.close === "function") {
+                bitmap.close();
+            }
             return bitmap;
+        }).catch(() => null).finally(() => {
+            if (pendingDecodes.get(rid) === promise)
+                pendingDecodes.delete(rid);
         });
         pendingDecodes.set(rid, promise);
     };
@@ -358,7 +400,7 @@ export function createCanvasImports(store) {
                 if (!ctx)
                     return CanvasError.InvalidContext;
                 const resource = { type: "canvas", canvas, ctx };
-                return store.storeStdValue(resource);
+                return storeTracked(store, resource);
             }
             catch {
                 return CanvasError.InvalidContext;
@@ -513,7 +555,7 @@ export function createCanvasImports(store) {
                     width: bitmap.width,
                     height: bitmap.height,
                 };
-                return store.storeStdValue(resource);
+                return storeTracked(store, resource);
             }
             catch {
                 return CanvasError.InvalidResult;
@@ -524,7 +566,7 @@ export function createCanvasImports(store) {
             if (!family)
                 return CanvasError.InvalidString;
             const resource = { type: "font", family };
-            return store.storeStdValue(resource);
+            return storeTracked(store, resource);
         },
         system_font: (weight) => {
             const weightMap = {
@@ -540,7 +582,7 @@ export function createCanvasImports(store) {
             };
             const cssWeight = weightMap[weight] ?? 400;
             const resource = { type: "font", family: `system-ui` };
-            return store.storeStdValue({ ...resource, weight: cssWeight });
+            return storeTracked(store, { ...resource, weight: cssWeight });
         },
         load_font: (urlPtr, urlLen) => {
             const url = store.readString(urlPtr, urlLen);
@@ -561,7 +603,7 @@ export function createCanvasImports(store) {
                     console.warn(`[Canvas] Failed to load font from ${url}`);
                 });
                 const resource = { type: "font", family: fontFamily };
-                return store.storeStdValue(resource);
+                return storeTracked(store, resource);
             }
             catch {
                 return CanvasError.FontLoadFailed;
@@ -580,7 +622,7 @@ export function createCanvasImports(store) {
                     width: 0,
                     height: 0,
                 };
-                const rid = store.storeStdValue(resource);
+                const rid = storeTracked(store, resource);
                 startImageDecode(rid, dataCopy);
                 return rid;
             }
@@ -601,9 +643,9 @@ export function createCanvasImports(store) {
                     ctx.drawImage(image.bitmap, 0, 0);
                     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
                     const pngBytes = encodeRGBAasPNG(imageData.data, canvas.width, canvas.height);
-                    return store.storeStdValue(pngBytes);
+                    return storeTracked(store, pngBytes);
                 }
-                return store.storeStdValue(image.data);
+                return storeTracked(store, image.data);
             }
             catch {
                 return CanvasError.InvalidResult;

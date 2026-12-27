@@ -1,9 +1,19 @@
 // Aidoku 源執行器：在 module worker 裡跑 wasm 源。同步 XHR 經 /proxy 交給宿主發請求。
 
 import { createLoadSource } from "./rt/runtime.bundle.js"
-import { createCanvasImports, createHostImage, getHostImageData } from "./rt/canvas.js"
+import { createCanvasImports, createHostImage, getHostImageData, releaseImageResources } from "./rt/canvas.js"
 
-const loadSource = createLoadSource({ createCanvasImports, createHostImage, getHostImageData })
+let currentStore = null
+const canvasModule = {
+  createCanvasImports(store) {
+    currentStore = store
+    return createCanvasImports(store)
+  },
+  createHostImage,
+  getHostImageData,
+}
+
+const loadSource = createLoadSource(canvasModule)
 
 let current = null
 let currentSettings = {}
@@ -105,10 +115,10 @@ function persistableValue(value) {
  *   cookie 由宿主收進 jar、下一個請求自動帶上（連多筆也收），源不必也不該自己管。
  * - `Set-Cookie`：就算哪天宿主不再過濾，也照瀏覽器的 XHR 不給。
  */
-const INTERNAL_HEADERS = new Set(["x-nemu-final-url", "set-cookie", "X-Nemu-Set-cookie"])
+const INTERNAL_HEADERS = new Set(["x-nemu-final-url", "x-nemu-set-cookie", "set-cookie"])
 
 /** XHR 的回應標頭（Name: value 逐行）→ 源看得到的那一份。 */
-function sourceHeaders(raw) {
+export function sourceHeaders(raw) {
   const headers = {}
   for (const line of String(raw || "").split(/\r?\n/)) {
     const index = line.indexOf(":")
@@ -121,7 +131,7 @@ function sourceHeaders(raw) {
 }
 
 /** 已經是個物件（`/proxy-batch` 的 meta）→ 同樣濾掉內部標頭。 */
-function sourceHeadersOf(map) {
+export function sourceHeadersOf(map) {
   const headers = {}
   for (const [name, value] of Object.entries(map || {})) {
     const lower = String(name).toLowerCase()
@@ -245,6 +255,12 @@ async function handle(message) {
   }
 
   if (message.type === "load") {
+    if (currentStore) {
+      releaseImageResources(currentStore)
+      currentStore = null
+    }
+    if (current && typeof current.dispose === "function") current.dispose()
+    current = null
     currentSourceKey = typeof message.sourceKey === "string" ? message.sourceKey : ""
     pendingWrites.clear()
     // 兩種輸入：`.aix` 原檔（bytes），或已解開的檔案（components）。
@@ -264,6 +280,13 @@ async function handle(message) {
       httpBridge,
       settingsGetter: (key) => currentSettings[key],
       settingsSetter: writeSetting,
+    }).catch(error => {
+      if (currentStore) {
+        releaseImageResources(currentStore)
+        currentStore.destroy()
+        currentStore = null
+      }
+      throw error
     })
     current = source
     currentSettings = buildSettings(source.settingsJson, source.manifest, user)
@@ -307,30 +330,35 @@ async function handle(message) {
     if (cover ? !current.hasCoverImageProcessor : !current.hasImageProcessor) {
       throw new Error(cover ? "source has no process_cover_image" : "source has no process_page_image")
     }
+    const store = currentStore
     const token = encodeURIComponent(String(message.token || ""))
-    const input = await fetch(`/job/${token}`)
-    if (!input.ok) throw new Error(`job fetch failed: ${input.status}`)
-    const bytes = new Uint8Array(await input.arrayBuffer())
+    try {
+      const input = await fetch(`/job/${token}`)
+      if (!input.ok) throw new Error(`job fetch failed: ${input.status}`)
+      const bytes = new Uint8Array(await input.arrayBuffer())
 
-    const url = String(meta.url || "")
-    const headers = meta.headers || {}
-    const status = Number(meta.status || 200)
-    const responseHeaders = meta.responseHeaders || {}
-    const processed = cover
-      ? await current.processCoverImage(bytes, url, headers, status, responseHeaders)
-      : await current.processPageImage(
-          bytes,
-          meta.context && typeof meta.context === "object" ? meta.context : null,
-          url,
-          headers,
-          status,
-          responseHeaders
-        )
-    if (!processed) throw new Error(cover ? "process_cover_image returned no image" : "process_page_image returned no image")
+      const url = String(meta.url || "")
+      const headers = meta.headers || {}
+      const status = Number(meta.status || 200)
+      const responseHeaders = meta.responseHeaders || {}
+      const processed = cover
+        ? await current.processCoverImage(bytes, url, headers, status, responseHeaders)
+        : await current.processPageImage(
+            bytes,
+            meta.context && typeof meta.context === "object" ? meta.context : null,
+            url,
+            headers,
+            status,
+            responseHeaders
+          )
+      if (!processed) throw new Error(cover ? "process_cover_image returned no image" : "process_page_image returned no image")
 
-    const output = await fetch(`/result/${token}`, { method: "POST", body: processed })
-    if (!output.ok) throw new Error(`result post failed: ${output.status}`)
-    return true
+      const output = await fetch(`/result/${token}`, { method: "POST", body: processed })
+      if (!output.ok) throw new Error(`result post failed: ${output.status}`)
+      return true
+    } finally {
+      if (store) releaseImageResources(store)
+    }
   }
 
   if (message.type === "call") {
