@@ -64,6 +64,7 @@ const NEXT_CHAPTER_PAGES = 3
 const SHORT_CHAPTER_PAGES = 2
 const CHAIN_WARM_PAGES = 4
 const CHAIN_KEEP_WARM = 2
+const END_TOLERANCE = 2
 
 interface FollowupChapter {
   epId: string
@@ -483,6 +484,12 @@ function ReaderContent({
   const scrubTarget = useRef<number | null>(null)
   const turnTarget = useRef<number | null>(null)
   const scrollOffset = useRef({ x: 0, y: 0 })
+  const visiblePages = useRef<{ first: number; last: number } | null>(null)
+  const scrollExtent = useRef<{ offset: number; content: number; container: number } | null>(null)
+  function resetScrollReports() {
+    visiblePages.current = null
+    scrollExtent.current = null
+  }
   const pageSizeRef = useRef({ width: 0, height: 0 })
   const restoreTimer = useRef<number | null>(null)
   const scrubTimer = useRef<number | null>(null)
@@ -545,6 +552,7 @@ function ReaderContent({
     let alive = true
     let opened: ChapterSession | undefined
     failedPreload.current.clear()
+    resetScrollReports()
     setSession(undefined)
     setStatus({ kind: "loading" })
     setLeadingPage(restoringEntry ? entryRestore : null)
@@ -654,6 +662,7 @@ function ReaderContent({
     scrubTimer.current = setTimeout(() => {
       scrubTimer.current = null
       if (scrubTarget.current === slot) scrubTarget.current = null
+      syncContinuousPage()
     }, 600)
   }
 
@@ -756,9 +765,10 @@ function ReaderContent({
     }, PREPARE_DELAY)
   }
 
-  function turnBase(): number | null {
+  function turnBase(delta: 1 | -1): number | null {
     const commanded = turnTarget.current ?? scrubTarget.current
     if (commanded !== null) return commanded
+    if (tracksEnd && delta < 0 && restored.current && visiblePages.current) return visiblePages.current.first
     const leading = leadingPageRef.current === null ? null : focusSlotOf(leadingPageRef.current)
     if (!restored.current) return leading
     return displayedSlot() ?? leading
@@ -770,6 +780,7 @@ function ReaderContent({
     turnTimer.current = setTimeout(() => {
       turnTimer.current = null
       if (turnTarget.current === slot) turnTarget.current = null
+      syncContinuousPage()
     }, 600)
   }
 
@@ -780,10 +791,37 @@ function ReaderContent({
     setLeadingSlot(slot)
   }
 
+  function pageLength(page: number): number | null {
+    const aspect = session?.aspectOf(page) ?? null
+    if (aspect === null) return null
+    return vertical ? pageSizeRef.current.width / aspect : pageSizeRef.current.height * aspect
+  }
+
+  function reachedEnd(): boolean {
+    const visible = visiblePages.current
+    const extent = scrollExtent.current
+    if (!visible || !extent || visible.last !== pageCount - 1) return false
+    if (extent.offset + extent.container < extent.content - END_TOLERANCE) return false
+    let loaded = 0
+    for (let page = visible.first; page <= visible.last; page++) {
+      const length = pageLength(page)
+      if (length === null) return false
+      loaded += length
+    }
+    return extent.content >= loaded - END_TOLERANCE
+  }
+
+  function syncContinuousPage() {
+    if (!tracksEnd || status !== null || pageCount === 0) return
+    if (!restored.current || turnTarget.current !== null || scrubTarget.current !== null) return
+    if (!visiblePages.current) return
+    setLeadingSlot(reachedEnd() ? pageCount - 1 : visiblePages.current.first)
+  }
+
   function turnPage(delta: 1 | -1) {
     const count = slotsRef.current.slots.length
     if (count === 0) return
-    const base = turnBase()
+    const base = turnBase(delta)
     if (base === null) return
     const target = Math.min(Math.max(base + delta, 0), count - 1)
     if (target === base) return
@@ -827,6 +865,13 @@ function ReaderContent({
   const paginated = settings.mode === "gallery"
   const chainOn = settings.seamlessNext
   chainOnRef.current = chainOn
+  const tracksEnd = !paginated && !chainOn
+  const syncContinuousRef = useRef(syncContinuousPage)
+  syncContinuousRef.current = syncContinuousPage
+  useEffect(() => {
+    if (!session) return
+    return session.subscribeAspects(() => syncContinuousRef.current())
+  }, [session])
   const focusEntry = chainOn ? followups.find(item => item.epId === focusEpId) : undefined
   const focusSession = focusEntry?.session ?? session
   const focusPageCount = focusEntry ? focusEntry.session.pageCount : pageCount
@@ -1018,6 +1063,7 @@ function ReaderContent({
       turnTarget.current = null
       scrubTarget.current = null
       setZoomed(false)
+      resetScrollReports()
       setLeadingPage(page)
       pendingScroll.current = page
       anchorSlotId.current = null
@@ -1272,6 +1318,12 @@ function ReaderContent({
                   idType: "string",
                   threshold: 0.0,
                   onChanged: ids => {
+                    const indexes = (ids as string[])
+                      .map(value => slotsRef.current.indexOf(value))
+                      .filter(value => value >= 0)
+                    if (tracksEnd && indexes.length > 0) {
+                      visiblePages.current = { first: Math.min(...indexes), last: Math.max(...indexes) }
+                    }
                     if (!restored.current) return
                     if (chainOn && !paginated) {
                       const visible = (ids as string[])
@@ -1305,9 +1357,6 @@ function ReaderContent({
                       if (leadingPageRef.current !== best.page) setLeadingPage(best.page)
                       return
                     }
-                    const indexes = (ids as string[])
-                      .map(value => slotsRef.current.indexOf(value))
-                      .filter(value => value >= 0)
                     if (indexes.length === 0) return
                     const leading = Math.min(...indexes)
                     const pending = scrubTarget.current ?? turnTarget.current
@@ -1318,7 +1367,8 @@ function ReaderContent({
                       }
                       return
                     }
-                    setLeadingSlot(leading)
+                    if (tracksEnd) syncContinuousPage()
+                    else setLeadingSlot(leading)
                   },
                 }}
                 environments={rtl ? { layoutDirection: "rightToLeft" } : undefined}
@@ -1331,9 +1381,14 @@ function ReaderContent({
                   of: "geometry",
                   onChanged: (_, geo) => {
                     scrollOffset.current = { x: geo.contentOffset.x, y: geo.contentOffset.y }
-                    syncPageFromGeometry()
+                    const offset = vertical ? geo.contentOffset.y : geo.contentOffset.x
+                    const content = vertical ? geo.contentSize.height : geo.contentSize.width
+                    const container = vertical ? geo.containerSize.height : geo.containerSize.width
+                    scrollExtent.current = { offset, content, container }
+                    if (tracksEnd) syncContinuousPage()
+                    else syncPageFromGeometry()
                     if (!next) return
-                    if (pageCount > 0 && leadingPageRef.current !== null && leadingPageRef.current < lastPage - 1) {
+                    if (!tracksEnd && pageCount > 0 && leadingPageRef.current !== null && leadingPageRef.current < lastPage - 1) {
                       if (pullRef.current !== null) {
                         setPull(null)
                         overscrollRef.current = 0
@@ -1341,22 +1396,7 @@ function ReaderContent({
                       return
                     }
 
-                    let overscroll = 0
-                    let maxScroll = 0
-                    let offset = 0
-                    if (vertical) {
-                      maxScroll = Math.max(0, geo.contentSize.height - geo.containerSize.height)
-                      offset = geo.contentOffset.y
-                      overscroll = offset - maxScroll
-                    } else if (rtl) {
-                      maxScroll = Math.max(0, geo.contentSize.width - geo.containerSize.width)
-                      offset = Math.abs(geo.contentOffset.x)
-                      overscroll = offset - maxScroll
-                    } else {
-                      maxScroll = Math.max(0, geo.contentSize.width - geo.containerSize.width)
-                      offset = geo.contentOffset.x
-                      overscroll = offset - maxScroll
-                    }
+                    const overscroll = offset - Math.max(0, content - container)
                     overscrollRef.current = overscroll
 
                     if (overscroll > 2) {
