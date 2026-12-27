@@ -97,7 +97,7 @@ export function createPagePipeline({
     const stored: StoredTranslation | null = await store.translation(page, translator.id, target)
     if (stored && matches(stored, source)) return stored.texts
 
-    const key: string = translationKey(page, translator.id, target)
+    const key: string = JSON.stringify([translationKey(page, translator.id, target), source])
     const pending: Promise<string[]> | undefined = translating.get(key)
     if (pending) return pending
     const task: Promise<string[]> = (async () => {

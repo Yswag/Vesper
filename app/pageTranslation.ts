@@ -241,9 +241,9 @@ export function createPageTranslations({
     if (abandonable?.isCancelled()) abandonable.abandon()
   }
 
-  function record(item: Target, entry: Entry): void {
+  function record(item: Target, entry: Entry, key: string = keyOf(item)): void {
     const known: Map<string, Entry> = entries.get(item.session) ?? new Map()
-    known.set(keyOf(item), entry)
+    known.set(key, entry)
     entries.set(item.session, known)
     changes.emit()
   }
@@ -273,12 +273,13 @@ export function createPageTranslations({
   }
 
   async function measure(item: Target): Promise<void> {
+    const key: string = keyOf(item)
     try {
       await item.session.loadPage(item.index)
     } catch (error: unknown) {
       log("debug", "translate", `第 ${item.index + 1} 頁讀不到比例`, error)
     }
-    if (!item.session.aspectOf(item.index)) record(item, { kind: "failed" })
+    if (!item.session.aspectOf(item.index)) record(item, { kind: "failed" }, key)
   }
 
   async function run(item: Target): Promise<void> {
@@ -287,16 +288,14 @@ export function createPageTranslations({
     const pages: number[] = imagePagesOf(item)
     const from: SourceLanguage = language()
     const locale: LocaleId = target()
-    const engine: string = engineKey()
+    const key: string = keyOf(item)
     const model: AiModel | null = aiDown ? null : aiModel()
     const startedIn: number = attempt
     const isCancelled = (): boolean =>
       disposed ||
       !enabled ||
-      language() !== from ||
-      target() !== locale ||
-      engineKey() !== engine ||
       attempt !== startedIn ||
+      keyOf(item) !== key ||
       !wantedTargets().some(other => isSame(other, item))
     used = true
     const started: number = Date.now()
@@ -336,11 +335,11 @@ export function createPageTranslations({
       if (!page || isCancelled()) return
       log("debug", "translate", `第 ${index + 1} 頁 ${area.id} 譯好 ${page.blocks.length} 塊 ${Date.now() - started}ms`)
       const fellBack: boolean = failure !== null || (aiDown && aiModel() !== null)
-      record(item, { kind: "done", page, fallbackIn: fellBack ? startedIn : null })
+      record(item, { kind: "done", page, fallbackIn: fellBack ? startedIn : null }, key)
     } catch (error: unknown) {
       if (error instanceof ModelsMissingError || isCancelled()) return
       log("warning", "translate", `第 ${index + 1} 頁翻譯失敗`, error)
-      record(item, { kind: "failed" })
+      record(item, { kind: "failed" }, key)
     }
   }
 

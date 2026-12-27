@@ -95,8 +95,17 @@ export function createPageRecognizer({
   function close(): void {
     const closing: Session | null = session
     session = null
-    closing?.view.dispose()
-    closing?.server.stop()
+    if (!closing) return
+    try {
+      closing.view.dispose()
+    } catch (error: unknown) {
+      log("warning", "translate", "關閉辨識網頁失敗", error)
+    }
+    try {
+      closing.server.stop()
+    } catch (error: unknown) {
+      log("warning", "translate", "關閉辨識伺服器失敗", error)
+    }
   }
 
   async function open(language: SourceLanguage): Promise<Session> {
