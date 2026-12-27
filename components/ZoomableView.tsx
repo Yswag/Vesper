@@ -18,12 +18,47 @@ const DOUBLE_TAP_WINDOW = 330
 
 const DOUBLE_TAP_ANIMATION = Animation.snappy({ duration: 0.3 })
 
+export interface Size {
+  width: number
+  height: number
+}
+
+export interface Offset {
+  x: number
+  y: number
+}
+
+export interface PanBounds {
+  maxX: number
+  maxY: number
+}
+
+export function clampZoom(value: number, maxZoom: number): number {
+  return Math.min(maxZoom, Math.max(1, value))
+}
+
+export function panBounds(content: Size, viewport: Size, zoom: number): PanBounds {
+  return {
+    maxX: Math.max(0, (content.width * zoom - viewport.width) / 2),
+    maxY: Math.max(0, (content.height * zoom - viewport.height) / 2),
+  }
+}
+
+export function clampPan(pan: Offset, zoom: number, content: Size, viewport: Size, clamp: boolean): Offset {
+  if (!clamp) return pan
+  const bounds = panBounds(content, viewport, zoom)
+  return {
+    x: Math.min(bounds.maxX, Math.max(-bounds.maxX, pan.x)),
+    y: Math.min(bounds.maxY, Math.max(-bounds.maxY, pan.y)),
+  }
+}
+
 function SizeReporter({
   size,
   onSize,
 }: {
-  size: { width: number; height: number }
-  onSize: (size: { width: number; height: number }) => void
+  size: Size
+  onSize: (size: Size) => void
 }) {
   useEffect(() => {
     onSize({ width: size.width, height: size.height })
@@ -33,14 +68,27 @@ function SizeReporter({
 
 export interface ZoomableViewProps {
   children: VirtualNode
-  contentSize?: { width: number; height: number }
-  box?: { width: number; height: number }
+  contentSize?: Size
+  box?: Size
   onZoomChange?: (zoomed: boolean) => void
   resetToken?: string | number
   maxZoom?: number
   doubleTapZoom?: number
   clampPan?: boolean
   onSingleTap?: (location: Point) => void
+}
+
+interface ZoomState {
+  zoom: number
+  pan: Offset
+  box: Size
+  content: Size
+  maxZoom: number
+  shouldClamp: boolean
+  startZoom: number
+  startPan: Offset
+  anchorVector: Offset
+  dragging: boolean
 }
 
 export function ZoomableView({
@@ -54,15 +102,17 @@ export function ZoomableView({
   clampPan: shouldClamp = true,
   onSingleTap,
 }: ZoomableViewProps) {
-  const [measuredContent, setMeasuredContent] = useState({ width: 0, height: 0 })
+  const [measuredContent, setMeasuredContent] = useState<Size>({ width: 0, height: 0 })
   const [zoom, setZoom] = useState(1)
-  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const [pan, setPan] = useState<Offset>({ x: 0, y: 0 })
   const [dragEnabled, setDragEnabled] = useState(false)
-  const latest = useRef({
+  const latest = useRef<ZoomState>({
     zoom: 1,
     pan: { x: 0, y: 0 },
     box: { width: 0, height: 0 },
     content: { width: 0, height: 0 },
+    maxZoom,
+    shouldClamp,
     startZoom: 0,
     startPan: { x: 0, y: 0 },
     anchorVector: { x: 0, y: 0 },
@@ -73,22 +123,22 @@ export function ZoomableView({
   const content = contentSize ?? measuredContent
   latest.current.box = viewport
   latest.current.content = content
+  latest.current.maxZoom = maxZoom
+  latest.current.shouldClamp = shouldClamp
 
-  const clampZoom = (value: number) => Math.min(maxZoom, Math.max(1, value))
-  const clampPan = (value: { x: number; y: number }, atZoom: number) => {
-    if (!shouldClamp) return value
-    const maxX = Math.max(0, (content.width * atZoom - viewport.width) / 2)
-    const maxY = Math.max(0, (content.height * atZoom - viewport.height) / 2)
-    return { x: Math.min(maxX, Math.max(-maxX, value.x)), y: Math.min(maxY, Math.max(-maxY, value.y)) }
-  }
-
-  const commit = (nextZoom: number, nextPan: { x: number; y: number }) => {
-    if (Math.abs(nextZoom - latest.current.zoom) > 0.005) {
-      latest.current.zoom = nextZoom
+  const commit = (nextZoom: number, nextPan: Offset) => {
+    const current = latest.current
+    if (nextZoom !== current.zoom && (nextZoom === 1 || Math.abs(nextZoom - current.zoom) > 0.005)) {
+      current.zoom = nextZoom
       setZoom(nextZoom)
     }
-    if (Math.abs(nextPan.x - latest.current.pan.x) > 0.5 || Math.abs(nextPan.y - latest.current.pan.y) > 0.5) {
-      latest.current.pan = nextPan
+    const panDiffers = nextPan.x !== current.pan.x || nextPan.y !== current.pan.y
+    const centered = nextPan.x === 0 && nextPan.y === 0
+    if (
+      panDiffers &&
+      (centered || Math.abs(nextPan.x - current.pan.x) > 0.5 || Math.abs(nextPan.y - current.pan.y) > 0.5)
+    ) {
+      current.pan = nextPan
       setPan(nextPan)
     }
   }
@@ -107,12 +157,6 @@ export function ZoomableView({
     latest.current.anchorVector = { x: 0, y: 0 }
   }
 
-  const reset = () => {
-    clearStart()
-    commit(1, { x: 0, y: 0 })
-    notify()
-  }
-
   const singleTapRef = useRef(onSingleTap)
   singleTapRef.current = onSingleTap
   const pendingTap = useRef<number | null>(null)
@@ -122,13 +166,24 @@ export function ZoomableView({
     pendingTap.current = null
   }
 
+  const resetTokenRef = useRef(resetToken)
   useEffect(() => {
+    if (resetTokenRef.current === resetToken) return
+    resetTokenRef.current = resetToken
     cancelPendingTap()
-    const wasZoomed = latest.current.zoom > 1.001
     clearStart()
     commit(1, { x: 0, y: 0 })
-    if (wasZoomed) notify()
+    notify()
   }, [resetToken])
+
+  useEffect(() => {
+    const current = latest.current
+    if (current.zoom <= 1.001) return
+    const next = clampPan(current.pan, current.zoom, current.content, current.box, current.shouldClamp)
+    if (next.x === current.pan.x && next.y === current.pan.y) return
+    current.pan = next
+    setPan(next)
+  }, [viewport.width, viewport.height, content.width, content.height, shouldClamp])
 
   useEffect(() => () => {
     cancelPendingTap()
@@ -139,26 +194,30 @@ export function ZoomableView({
     () => ({
       magnify: MagnifyGesture()
         .onChanged(value => {
-          if (latest.current.startZoom <= 0) {
-            latest.current.startZoom = latest.current.zoom
-            latest.current.startPan = latest.current.pan
-            const cx = (latest.current.box.width || latest.current.content.width) / 2
-            const cy = (latest.current.box.height || latest.current.content.height) / 2
+          const current = latest.current
+          if (current.startZoom <= 0) {
+            current.startZoom = current.zoom
+            current.startPan = current.pan
+            const cx = (current.box.width || current.content.width) / 2
+            const cy = (current.box.height || current.content.height) / 2
             const loc = value.startLocation ?? { x: cx, y: cy }
-            latest.current.anchorVector = {
-              x: loc.x - cx - latest.current.pan.x,
-              y: loc.y - cy - latest.current.pan.y,
+            current.anchorVector = {
+              x: loc.x - cx - current.pan.x,
+              y: loc.y - cy - current.pan.y,
             }
           }
           const magnitude = value.magnification > 0 ? value.magnification : 1
-          const next = clampZoom(latest.current.startZoom * magnitude)
-          const scaleDelta = next / latest.current.startZoom
+          const next = clampZoom(current.startZoom * magnitude, current.maxZoom)
+          const scaleDelta = next / current.startZoom
           const nextPan = clampPan(
             {
-              x: latest.current.startPan.x + latest.current.anchorVector.x * (1 - scaleDelta),
-              y: latest.current.startPan.y + latest.current.anchorVector.y * (1 - scaleDelta),
+              x: current.startPan.x + current.anchorVector.x * (1 - scaleDelta),
+              y: current.startPan.y + current.anchorVector.y * (1 - scaleDelta),
             },
-            next
+            next,
+            current.content,
+            current.box,
+            current.shouldClamp
           )
           commit(next, nextPan)
         })
@@ -168,19 +227,23 @@ export function ZoomableView({
         }),
       drag: DragGesture()
         .onChanged(value => {
-          if (latest.current.zoom <= 1.001) return
-          if (!latest.current.dragging) {
-            latest.current.dragging = true
-            latest.current.startPan = latest.current.pan
+          const current = latest.current
+          if (current.zoom <= 1.001) return
+          if (!current.dragging) {
+            current.dragging = true
+            current.startPan = current.pan
           }
           const next = clampPan(
             {
-              x: latest.current.startPan.x + value.translation.width,
-              y: latest.current.startPan.y + value.translation.height,
+              x: current.startPan.x + value.translation.width,
+              y: current.startPan.y + value.translation.height,
             },
-            latest.current.zoom
+            current.zoom,
+            current.content,
+            current.box,
+            current.shouldClamp
           )
-          commit(latest.current.zoom, next)
+          commit(current.zoom, next)
         })
         .onEnded(() => {
           latest.current.dragging = false
@@ -190,7 +253,7 @@ export function ZoomableView({
     []
   )
 
-  const animateTo = (nextZoom: number, nextPan: { x: number; y: number }) => {
+  const animateTo = (nextZoom: number, nextPan: Offset) => {
     latest.current.zoom = nextZoom
     latest.current.pan = nextPan
     void withAnimation(DOUBLE_TAP_ANIMATION, () => {
@@ -200,17 +263,27 @@ export function ZoomableView({
     notify()
   }
 
-  const toggleAt = (location: { x: number; y: number }) => {
-    if (latest.current.zoom > 1.001) {
+  const toggleAt = (location: Point) => {
+    const current = latest.current
+    if (current.zoom > 1.001) {
       clearStart()
       animateTo(1, { x: 0, y: 0 })
       return
     }
-    const qx = location.x - latest.current.box.width / 2
-    const qy = location.y - latest.current.box.height / 2
+    const qx = location.x - current.box.width / 2
+    const qy = location.y - current.box.height / 2
     const target = doubleTapZoom
     clearStart()
-    animateTo(target, clampPan({ x: qx * (1 - target), y: qy * (1 - target) }, target))
+    animateTo(
+      target,
+      clampPan(
+        { x: qx * (1 - target), y: qy * (1 - target) },
+        target,
+        current.content,
+        current.box,
+        current.shouldClamp
+      )
+    )
   }
 
   const handleTap = (location: Point) => {
@@ -225,7 +298,6 @@ export function ZoomableView({
     }, DOUBLE_TAP_WINDOW)
   }
 
-  const zoomed = zoom > 1.001
   return (
     <ZStack
       alignment="center"
