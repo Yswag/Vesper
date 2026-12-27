@@ -106,7 +106,7 @@ import {
 } from "../sources/runner"
 import { searchAll, searchOne, type SearchProgress, type SourceSearchResult } from "../sources/search"
 import { searchOptionRows, type SearchOptionRow } from "../sources/searchOptions"
-import { canResumeOffline, createOfflineSession, isOfflineReadable } from "./offlineReading"
+import { createOfflineSession, isOfflineReadable } from "./offlineReading"
 
 export { isActive }
 export type {
@@ -492,7 +492,7 @@ export async function resumePlan(
   const resumed = resumePointOf(ref)
   const wantedEpId = resumed?.chapter.epId
 
-  if (wantedEpId !== undefined && canResumeOffline({ ...ref, epId: wantedEpId }, resumed?.offline)) {
+  if (wantedEpId !== undefined && isOfflineReadable({ ...ref, epId: wantedEpId })) {
     return {
       epId: wantedEpId,
       page: resumed?.page,
@@ -1028,8 +1028,18 @@ export function createComicLibrary(): ComicLibrary {
       }
       for (const group of groups.values()) {
         const source = requireSource(group.sourceKey)
-        const incomplete = meta?.comicTitle === undefined || group.requests.some(request => request.title === undefined)
-        const detail = incomplete ? await openSource(source).detail(group.comicId) : undefined
+        const untitled = meta?.comicTitle === undefined || group.requests.some(request => request.title === undefined)
+        const unlisted = cachedChapterList(group.sourceKey, group.comicId) === null
+        const detail =
+          untitled || unlisted
+            ? await openSource(source)
+                .detail(group.comicId)
+                .catch((error: unknown) => {
+                  if (untitled) throw error
+                  log("warning", "download", `${group.comicId} 讀不到章節清單，仍繼續下載`, error)
+                  return undefined
+                })
+            : undefined
         if (detail) saveChapterList(group.sourceKey, group.comicId, chapterListOf(detail.chapters))
         await downloadChapters(
           source,

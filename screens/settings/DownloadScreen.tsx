@@ -3,7 +3,6 @@ import {
   Divider,
   HStack,
   Image,
-  NavigationLink,
   ProgressView,
   Spacer,
   Text,
@@ -23,7 +22,7 @@ import { useTint } from "../../app/theme"
 import { formatBytes } from "../../engine/format"
 import { hasPro } from "../../engine/pro"
 import { subscribe as subscribeLocale, t } from "../../i18n"
-import { ReaderScreen } from "../shared/ReaderScreen"
+import { presentReader } from "../shared/ResumeReaderScreen"
 import {
   getBackgroundDownloads,
   setBackgroundDownloads,
@@ -403,16 +402,18 @@ function ComicGroupCard({
               }}
             >
               <Divider padding={{ leading: 16 }} />
-              <NavigationLink
-                destination={
-                  <ReaderScreen
-                    sourceKey={record.key.sourceKey}
-                    comicId={record.key.comicId}
-                    epId={record.key.epId}
-                    chapters={readerChapters(record.key)}
-                    comicTitle={record.comicTitle ?? ""}
-                    comicCover={record.cover}
-                  />
+              <Button
+                buttonStyle="plain"
+                frame={{ maxWidth: "infinity" }}
+                action={() =>
+                  void presentReader({
+                    sourceKey: record.key.sourceKey,
+                    comicId: record.key.comicId,
+                    epId: record.key.epId,
+                    chapters: readerChapters(record.key),
+                    comicTitle: record.comicTitle ?? "",
+                    comicCover: record.cover,
+                  })
                 }
               >
                 <HStack
@@ -435,7 +436,7 @@ function ComicGroupCard({
                   </Text>
                   <Chevron />
                 </HStack>
-              </NavigationLink>
+              </Button>
             </VStack>
           ))}
         </VStack>

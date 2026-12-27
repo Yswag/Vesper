@@ -44,6 +44,8 @@ export function createOfflineSession(deps: OfflineSessionDeps): OfflineSession {
   let handoff = false
   let disposed = false
   let pendingAsk: Promise<boolean> | null = null
+  let syncing: Promise<void> | null = null
+  let dirty = false
 
   const unwatchDownloads = deps.onDownloadsChanged(() => void reconcile())
   const unwatchSetting = deps.onBackgroundSettingChanged(() => void reconcile())
@@ -54,9 +56,21 @@ export function createOfflineSession(deps: OfflineSessionDeps): OfflineSession {
 
   async function acquire(): Promise<void> {
     if (held || refusedRound || !wants()) return
-    const granted = await deps.keeper.keepAlive()
-    if (granted) held = true
-    else refusedRound = true
+    let granted = false
+    try {
+      granted = await deps.keeper.keepAlive()
+    } catch {
+      granted = false
+    }
+    if (!granted) {
+      if (!disposed && wants()) refusedRound = true
+      return
+    }
+    if (disposed || !wants()) {
+      await deps.keeper.stopKeepAlive()
+      return
+    }
+    held = true
   }
 
   async function release(): Promise<void> {
@@ -65,17 +79,40 @@ export function createOfflineSession(deps: OfflineSessionDeps): OfflineSession {
     await deps.keeper.stopKeepAlive()
   }
 
-  async function reconcile(): Promise<void> {
-    if (disposed) return
-    if (deps.hasActiveDownloads()) {
+  async function step(): Promise<void> {
+    if (!deps.hasActiveDownloads()) {
+      refusedRound = false
+      await release()
+      if (handoff && deps.script.isMinimized()) {
+        handoff = false
+        deps.script.exit()
+      }
+      return
+    }
+    if (wants()) {
       await acquire()
       return
     }
-    refusedRound = false
     await release()
-    if (handoff && deps.script.isMinimized()) {
-      handoff = false
-      deps.script.exit()
+  }
+
+  async function reconcile(): Promise<void> {
+    if (disposed) return
+    if (syncing) {
+      dirty = true
+      return syncing
+    }
+    const run = (async () => {
+      do {
+        dirty = false
+        await step()
+      } while (dirty && !disposed)
+    })()
+    syncing = run
+    try {
+      await run
+    } finally {
+      syncing = null
     }
   }
 
@@ -110,6 +147,8 @@ export function createOfflineSession(deps: OfflineSessionDeps): OfflineSession {
     disposed = true
     unwatchDownloads()
     unwatchSetting()
+    const running = syncing
+    if (running) await running
     await release()
   }
 

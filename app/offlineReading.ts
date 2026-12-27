@@ -25,10 +25,6 @@ export function isOfflineReadable(key: OfflineKey): boolean {
   return statusOf(key).state === "done"
 }
 
-export function canResumeOffline(key: OfflineKey, offline: boolean | undefined): boolean {
-  return offline === true && isOfflineReadable(key)
-}
-
 export function createOfflineSession(key: OfflineKey): ChapterSession {
   const chapter = chapterOf(key)
   if (!chapter) throw new Error(t("sources.notOffline"))

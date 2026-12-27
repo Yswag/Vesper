@@ -1,4 +1,4 @@
-import { canResumeOffline } from "./offlineReading"
+import { isOfflineReadable } from "./offlineReading"
 import { comicLibrary } from "./services"
 import { parseUpdateTime } from "./updates"
 import { cachedChapterList, chapterListsRevision, comicGroupKey, type ReaderChapter } from "../engine/offline"
@@ -32,10 +32,11 @@ export interface ResumeEntry extends Progress {
 }
 
 export function resumeEntry(progress: Progress): ResumeEntry {
-  const offline = canResumeOffline(
-    { sourceKey: progress.sourceKey, comicId: progress.comicId, epId: progress.epId },
-    progress.offline
-  )
+  const offline = isOfflineReadable({
+    sourceKey: progress.sourceKey,
+    comicId: progress.comicId,
+    epId: progress.epId,
+  })
   const source = comicLibrary().source(progress.sourceKey)
   const page = progress.page
   const count = progress.pageCount
