@@ -52,6 +52,22 @@ export function codeOf(callbackUrl: string): string {
   return new URLSearchParams(hash).get("code") ?? ""
 }
 
+export function callbackFailure(callbackUrl: string, requiresCode: boolean): string {
+  const url = new URL(callbackUrl)
+  const hash = url.hash.startsWith("#") ? url.hash.slice(1) : url.hash
+  const hashParams = new URLSearchParams(hash)
+  const error = url.searchParams.get("error") || hashParams.get("error") || ""
+  const description =
+    url.searchParams.get("error_description") || hashParams.get("error_description") || ""
+  if (error) return description ? `${error}: ${description}` : error
+  if (requiresCode && !codeOf(callbackUrl)) return "missing authorization code"
+  return ""
+}
+
+export function hasOAuthToken(value: unknown): boolean {
+  return typeof value === "string" && value.trim().length > 0
+}
+
 export interface TokenRequest {
   tokenUrl: string
   code: string

@@ -22,6 +22,7 @@ import { useSubscription } from "../../app/useSubscription"
 import { subscribe as subscribeLocale, t } from "../../i18n"
 import type { AidokuSettingControl, AidokuSettingGroup, AidokuSettingItem, AidokuSettingsSpec } from "../../sources/aidoku"
 import { isWebLoginMethod } from "../../sources/aidoku"
+import { hasOAuthToken } from "../../sources/aidokuOAuth"
 import {
   findSource,
   loginAidokuBasic,
@@ -71,6 +72,32 @@ function languageDetail(spec: AidokuSettingsSpec, overrides: Record<string, unkn
   if (selected.length === 0) return t("settings.aidokuSettings.languageNone")
   const names = selected.slice(0, 2).map(languageName)
   return selected.length > 2 ? `${names.join("、")} +${selected.length - 2}` : names.join("、")
+}
+
+export interface NumberPlan {
+  min: number
+  max: number
+  step: number
+  value: number
+  drawable: boolean
+}
+
+export function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+export function numberPlan(
+  item: Pick<AidokuSettingItem, "control" | "min" | "max" | "step">,
+  value?: number
+): NumberPlan {
+  const min = item.min ?? 0
+  const max = item.max ?? (item.control === "stepper" ? 10 : 1)
+  if (!(max > min)) return { min, max, step: 1, value: min, drawable: false }
+  const range = max - min
+  const requested = item.step !== undefined && item.step > 0 ? item.step : 1
+  const step = item.control === "stepper" || requested < range ? requested : range / 10
+  const initial = typeof value === "number" && Number.isFinite(value) ? value : min
+  return { min, max, step, value: clampNumber(initial, min, max), drawable: true }
 }
 
 export function AidokuSettingsScreen({ sourceKey }: { sourceKey: string }) {
@@ -164,7 +191,7 @@ export function AidokuSettingsScreen({ sourceKey }: { sourceKey: string }) {
     })
     refresh()
     const next = findSource(sourceKey)
-    if (typeof next?.stored.settings?.[item.key] === "string") {
+    if (hasOAuthToken(next?.stored.settings?.[item.key])) {
       setStatus({ kind: "ready", text: t("settings.aidokuSettings.loggedIn") })
     }
   }
@@ -370,7 +397,7 @@ function ItemRows({
     const keys = loginKeys(item.key)
     const loggedIn =
       item.method === "oauth"
-        ? typeof overrides[item.key] === "string" && String(overrides[item.key]).length > 0
+        ? hasOAuthToken(overrides[item.key])
         : overrides[keys.state] === "logged_in"
 
     if (item.method === "oauth") {
@@ -643,11 +670,12 @@ function NumberItem({
   value?: number
   onApply: (value: unknown) => void
 }) {
-  const min = item.min ?? 0
-  const max = item.max ?? (item.control === "stepper" ? 10 : 1)
-  const step = item.step && item.step > 0 ? item.step : 1
-  const current = value ?? min
-  const clamp = (next: number) => Math.min(max, Math.max(min, next))
+  const plan = numberPlan(item, value)
+  const icon = item.control === "slider" ? CONTROL_ICON.slider : CONTROL_ICON.stepper
+
+  if (!plan.drawable) {
+    return <IconRow icon={icon} title={item.title} detail={String(plan.value)} />
+  }
 
   if (item.control === "slider") {
     return (
@@ -659,10 +687,16 @@ function NumberItem({
           </Text>
           <Spacer />
           <Text font="subheadline" foregroundStyle="secondaryLabel">
-            {String(current)}
+            {String(plan.value)}
           </Text>
         </HStack>
-        <Slider min={min} max={max} step={step} value={current} onChanged={next => onApply(clamp(next))} />
+        <Slider
+          min={plan.min}
+          max={plan.max}
+          step={plan.step}
+          value={plan.value}
+          onChanged={next => onApply(clampNumber(next, plan.min, plan.max))}
+        />
       </VStack>
     )
   }
@@ -674,9 +708,12 @@ function NumberItem({
         {item.title}
       </Text>
       <Spacer />
-      <Stepper onIncrement={() => onApply(clamp(current + step))} onDecrement={() => onApply(clamp(current - step))}>
+      <Stepper
+        onIncrement={() => onApply(clampNumber(plan.value + plan.step, plan.min, plan.max))}
+        onDecrement={() => onApply(clampNumber(plan.value - plan.step, plan.min, plan.max))}
+      >
         <Text font="subheadline" foregroundStyle="secondaryLabel">
-          {String(current)}
+          {String(plan.value)}
         </Text>
       </Stepper>
     </HStack>

@@ -5,7 +5,7 @@ import { NoticeBanner } from "../../design/status"
 import { Chip } from "../../design/chip"
 import { subscribe as subscribeLocale, t } from "../../i18n"
 import type { AidokuSettingItem } from "../../sources/aidoku"
-import { codeOf, exchangeToken, paramsOf, randomVerifier, withPkce } from "../../sources/aidokuOAuth"
+import { callbackFailure, codeOf, exchangeToken, paramsOf, randomVerifier, withPkce } from "../../sources/aidokuOAuth"
 import { findSource, loginAidokuOAuth, notifyAidokuSource, updateAidokuSetting } from "../../sources/registry"
 
 export function AidokuOAuthScreen({ sourceKey, item }: { sourceKey: string; item: AidokuSettingItem }) {
@@ -16,25 +16,55 @@ export function AidokuOAuthScreen({ sourceKey, item }: { sourceKey: string; item
   const controller = controllerRef.current
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState<string | null>(null)
+  const closedRef = useRef(false)
   const finished = useRef(false)
   const authUrlRef = useRef("")
   const verifierRef = useRef("")
 
+  function close() {
+    closedRef.current = true
+    dismiss()
+  }
+
+  function authUrlOf(): string {
+    const source = findSource(sourceKey)
+    const raw = item.urlKey ? source?.stored.settings?.[item.urlKey] : item.url
+    const authUrl = typeof raw === "string" ? raw.trim() : ""
+    if (!authUrl) throw new Error(t("settings.aidokuSettings.oauthMissingUrl"))
+    return authUrl
+  }
+
+  function prepareUrl(): string {
+    const authUrl = authUrlOf()
+    if (!item.pkce) return authUrl
+    if (!verifierRef.current) {
+      verifierRef.current = randomVerifier()
+      updateAidokuSetting(sourceKey, `${item.key}.codeVerifier`, verifierRef.current)
+    }
+    return withPkce(authUrl, verifierRef.current)
+  }
+
   async function complete(callbackUrl: string) {
     try {
-      const value =
-        item.pkce && item.tokenUrl
-          ? await exchangeToken({
-              tokenUrl: item.tokenUrl,
-              code: codeOf(callbackUrl),
-              verifier: verifierRef.current,
-              ...paramsOf(authUrlRef.current),
-            })
-          : callbackUrl
+      const requiresCode = item.pkce && Boolean(item.tokenUrl)
+      const failure = callbackFailure(callbackUrl, requiresCode)
+      if (failure) throw new Error(failure)
+      const value = requiresCode
+        ? await exchangeToken({
+            tokenUrl: item.tokenUrl ?? "",
+            code: codeOf(callbackUrl),
+            verifier: verifierRef.current,
+            ...paramsOf(authUrlRef.current),
+          })
+        : callbackUrl
+      if (closedRef.current) return
+      if (!value.trim()) throw new Error("empty token response")
       loginAidokuOAuth(sourceKey, item.key, value)
       if (item.notification) await notifyAidokuSource(sourceKey, item.notification)
+      if (closedRef.current) return
       dismiss()
     } catch (error) {
+      if (closedRef.current) return
       finished.current = false
       setMessage(
         t("settings.aidokuSettings.oauthFailed", {
@@ -44,66 +74,42 @@ export function AidokuOAuthScreen({ sourceKey, item }: { sourceKey: string; item
     }
   }
 
-  async function retryLoad() {
+  async function loadAuth(): Promise<void> {
     setMessage(null)
     setLoading(true)
+    finished.current = false
     try {
-      await controller.loadURL(authUrlRef.current)
+      const url = prepareUrl()
+      authUrlRef.current = url
+      const scheme = `${item.callbackScheme || "aidoku"}://`
+      controller.shouldAllowRequest = async request => {
+        if (!request.url.toLowerCase().startsWith(scheme.toLowerCase())) return true
+        if (!finished.current) {
+          finished.current = true
+          void complete(request.url)
+        }
+        return false
+      }
+      await controller.loadURL(url)
       await controller.waitForLoad()
     } catch (error) {
-      setMessage(
-        t("settings.aidokuSettings.oauthFailed", {
-          message: error instanceof Error ? error.message : String(error),
-        })
-      )
+      if (!closedRef.current) {
+        setMessage(
+          t("settings.aidokuSettings.oauthFailed", {
+            message: error instanceof Error ? error.message : String(error),
+          })
+        )
+      }
     } finally {
-      setLoading(false)
+      if (!closedRef.current) setLoading(false)
     }
   }
 
   useEffect(() => {
-    let alive = true
-    const scheme = `${item.callbackScheme || "aidoku"}://`
-    void (async () => {
-      try {
-        const source = findSource(sourceKey)
-        const raw = item.urlKey ? source?.stored.settings?.[item.urlKey] : item.url
-        const authUrl = typeof raw === "string" ? raw.trim() : ""
-        if (!authUrl) throw new Error(t("settings.aidokuSettings.oauthMissingUrl"))
-
-        let url = authUrl
-        if (item.pkce) {
-          verifierRef.current = randomVerifier()
-          url = withPkce(authUrl, verifierRef.current)
-          updateAidokuSetting(sourceKey, `${item.key}.codeVerifier`, verifierRef.current)
-        }
-        authUrlRef.current = url
-
-        controller.shouldAllowRequest = async request => {
-          if (!request.url.toLowerCase().startsWith(scheme.toLowerCase())) return true
-          if (!finished.current) {
-            finished.current = true
-            void complete(request.url)
-          }
-          return false
-        }
-
-        await controller.loadURL(url)
-        await controller.waitForLoad()
-      } catch (error) {
-        if (alive) {
-          setMessage(
-            t("settings.aidokuSettings.oauthFailed", {
-              message: error instanceof Error ? error.message : String(error),
-            })
-          )
-        }
-      } finally {
-        if (alive) setLoading(false)
-      }
-    })()
+    closedRef.current = false
+    void loadAuth()
     return () => {
-      alive = false
+      closedRef.current = true
       try {
         controller.dispose()
       } catch {
@@ -119,7 +125,7 @@ export function AidokuOAuthScreen({ sourceKey, item }: { sourceKey: string; item
         navigationBarTitleDisplayMode="inline"
         toolbar={{
           topBarLeading: (
-            <Button buttonStyle="plain" action={dismiss}>
+            <Button buttonStyle="plain" action={close}>
               <Text font="body">{t("common.cancel")}</Text>
             </Button>
           ),
@@ -147,7 +153,7 @@ export function AidokuOAuthScreen({ sourceKey, item }: { sourceKey: string; item
         >
           <Spacer />
           <NoticeBanner tone="error" text={message} />
-          <Chip icon="arrow.clockwise" text={t("common.retry")} onTap={() => void retryLoad()} />
+          <Chip icon="arrow.clockwise" text={t("common.retry")} onTap={() => void loadAuth()} />
         </VStack>
       ) : null}
     </ZStack>

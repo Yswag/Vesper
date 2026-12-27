@@ -17,15 +17,21 @@ export function AidokuWebLoginScreen({ sourceKey, item }: { sourceKey: string; i
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+  const closedRef = useRef(false)
+
+  function close() {
+    closedRef.current = true
+    dismiss()
+  }
 
   useEffect(() => {
-    let alive = true
+    closedRef.current = false
     void (async () => {
       try {
         await controller.loadURL(item.url ?? "")
         await controller.waitForLoad()
       } catch (error) {
-        if (alive) {
+        if (!closedRef.current) {
           setMessage(
             t("settings.aidokuSettings.webLoginFailed", {
               message: error instanceof Error ? error.message : String(error),
@@ -33,11 +39,11 @@ export function AidokuWebLoginScreen({ sourceKey, item }: { sourceKey: string; i
           )
         }
       } finally {
-        if (alive) setLoading(false)
+        if (!closedRef.current) setLoading(false)
       }
     })()
     return () => {
-      alive = false
+      closedRef.current = true
       try {
         controller.dispose()
       } catch {
@@ -52,13 +58,15 @@ export function AidokuWebLoginScreen({ sourceKey, item }: { sourceKey: string; i
       await controller.loadURL(item.url ?? "")
       await controller.waitForLoad()
     } catch (error) {
-      setMessage(
-        t("settings.aidokuSettings.webLoginFailed", {
-          message: error instanceof Error ? error.message : String(error),
-        })
-      )
+      if (!closedRef.current) {
+        setMessage(
+          t("settings.aidokuSettings.webLoginFailed", {
+            message: error instanceof Error ? error.message : String(error),
+          })
+        )
+      }
     } finally {
-      setLoading(false)
+      if (!closedRef.current) setLoading(false)
     }
   }
 
@@ -70,10 +78,13 @@ export function AidokuWebLoginScreen({ sourceKey, item }: { sourceKey: string; i
         url: item.url ?? "",
         localStorageKeys: item.localStorageKeys,
       })
+      if (closedRef.current) return
       loginAidokuWebview(sourceKey, item.key, data)
       if (item.notification) await notifyAidokuSource(sourceKey, item.notification)
+      if (closedRef.current) return
       dismiss()
     } catch (error) {
+      if (closedRef.current) return
       setSaving(false)
       setMessage(
         t("settings.aidokuSettings.webLoginFailed", {
@@ -91,7 +102,7 @@ export function AidokuWebLoginScreen({ sourceKey, item }: { sourceKey: string; i
         navigationBarTitleDisplayMode="inline"
         toolbar={{
           topBarLeading: (
-            <Button buttonStyle="plain" disabled={saving} action={dismiss}>
+            <Button buttonStyle="plain" disabled={saving} action={close}>
               <Text font="body">{t("common.cancel")}</Text>
             </Button>
           ),

@@ -28,15 +28,17 @@ function loadAll(): Stored {
   return out
 }
 
-const rowsCache = new Map<string, AidokuFilterRow[]>()
+const rowsCache = new Map<string, { version: string; rows: AidokuFilterRow[] }>()
 
 export async function aidokuFilterRows(source: InstalledSource): Promise<AidokuFilterRow[]> {
-  const cached = rowsCache.get(source.stored.key)
-  if (cached) return cached
+  const key = source.stored.key
+  const cached = rowsCache.get(key)
+  if (cached && cached.version === source.stored.version) return cached.rows
+  rowsCache.delete(key)
 
-  const declared = manifestFilterRows(aidoku.filterDefsOf(source.stored.key))
+  const declared = manifestFilterRows(aidoku.filterDefsOf(key))
   const rows = declared.length > 0 ? declared : runtimeFilterRows(await aidoku.runtimeFilterDefs(source))
-  rowsCache.set(source.stored.key, rows)
+  if (rows.length > 0) rowsCache.set(key, { version: source.stored.version, rows })
   return rows
 }
 
