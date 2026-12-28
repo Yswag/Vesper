@@ -165,10 +165,18 @@ export function rememberManga(sourceKey: string, manga: MihonManga): void {
   if (known) memory.set(key, { ...known, manga })
 }
 
-function withBrowsedCover(sourceKey: string, manga: MihonManga): MihonManga {
-  if (manga.thumbnailUrl) return manga
-  const listed = browsed.get(memoryKey(sourceKey, manga.url))
-  return listed?.thumbnailUrl ? { ...manga, thumbnailUrl: listed.thumbnailUrl } : manga
+export function completeManga(manga: MihonManga, known: MihonManga | undefined, comicId: string): MihonManga {
+  return {
+    ...manga,
+    url: comicId || manga.url,
+    title: manga.title || known?.title || "",
+    author: manga.author || known?.author || "",
+    artist: manga.artist || known?.artist || "",
+    description: manga.description || known?.description || "",
+    genre: manga.genre || known?.genre || "",
+    thumbnailUrl: manga.thumbnailUrl || known?.thumbnailUrl || "",
+    memo: manga.memo || known?.memo,
+  }
 }
 
 export function rememberComic(
@@ -199,13 +207,13 @@ export function mangaOf(dir: string, sourceKey: string, comicId: string): MihonM
     memory.delete(key)
     memory.set(key, hit)
     markUsed(dir, comicId)
-    return withBrowsedCover(sourceKey, hit.manga)
+    return completeManga(hit.manga, browsed.get(key), comicId)
   }
   const stored = read(dir, comicId)
   if (stored) {
     remember(sourceKey, stored)
     markUsed(dir, comicId)
-    return withBrowsedCover(sourceKey, stored.manga)
+    return completeManga(stored.manga, browsed.get(key), comicId)
   }
   const listed = browsed.get(key)
   if (listed) return listed

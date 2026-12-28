@@ -1121,7 +1121,7 @@ export async function detail(source: InstalledSource, comicId: string, backgroun
       fetchChapters: true,
       priority,
     })
-    const manga = update.manga.thumbnailUrl ? update.manga : { ...update.manga, thumbnailUrl: known.thumbnailUrl }
+    const manga = memo.completeManga(update.manga, known, comicId)
     const list = update.chapters
     memo.rememberComic(ref.dir, ref.sourceKey, comicId || manga.url, manga, list)
     return {
