@@ -405,17 +405,28 @@ export async function evalJsInWorker(
 }
 
 export function forget(apkKey: string): void {
+  const packageKey = packageKeyOf(apkKey)
   extensions.delete(apkKey)
   sourceLists.delete(apkKey)
   forgetSource(apkKey)
-  const packageId = packageIdOf(apkKey)
-  for (const child of installedOf(apkKey).sources ?? []) forgetChildMemory(sourceKeyOf(packageId, child.id))
+  const packageId = packageIdOf(packageKey)
+  for (const child of installedOf(packageKey).sources ?? []) forgetChildMemory(sourceKeyOf(packageId, child.id))
+  clearPackageCaches(packageKey)
 }
 
 function forgetChildMemory(sourceKey: string): void {
   memo.forget(sourceKey)
   sourceHeaders.delete(sourceKey)
   sourceFilters.delete(sourceKey)
+}
+
+function clearPackageCaches(packageKey: string): void {
+  const prefix = `${packageKey}:`
+  for (const table of [sourceHeaders, sourceFilters]) {
+    for (const key of [...table.keys()]) {
+      if (key === packageKey || key.startsWith(prefix)) table.delete(key)
+    }
+  }
 }
 
 
@@ -458,6 +469,7 @@ function installedOf(packageKey: string): InstallRecord {
 }
 
 function writeInstalled(packageKey: string, record: InstallRecord): void {
+  if (!exists(dirOf(packageKey))) return
   writeText(join(dirOf(packageKey), "installed.json"), JSON.stringify(record, null, 2))
 }
 
@@ -570,6 +582,7 @@ export function prefsOf(apkKey: string): MihonPrefs {
 }
 
 function savePrefs(apkKey: string, prefs: MihonPrefs): void {
+  if (!exists(dirOf(apkKey))) return
   writeText(prefsPath(apkKey), JSON.stringify(prefs, null, 2))
   const entry = extensions.get(apkKey)
   if (entry) entry.prefs = prefs
@@ -794,6 +807,8 @@ export async function install(apk: Uint8Array, info: MihonInstallInfo = {}): Pro
   const previous = migrateRecord(packageKey, installedOf(packageKey))
   const disabled = new Set(Array.isArray(previous.disabled) ? previous.disabled : [])
 
+  clearPackageCaches(packageKey)
+  memo.reopenPackage(packageKey, dirOf(packageKey))
   ensureDir(dirOf(packageKey))
   writeBytes(join(dirOf(packageKey), "extension.apk"), apk)
   const childRecords: ChildRecord[] = children.map(child => ({
@@ -838,10 +853,11 @@ export function setEnabled(key: string, enabled: boolean): void {
   clearFailure(key)
 }
 
-export function uninstall(key: string): void {
+export function uninstall(key: string): Promise<void> {
   const packageKey = packageKeyOf(key)
   const record = installedOf(packageKey)
-  remove(dirOf(packageKey))
+  const dir = dirOf(packageKey)
+  memo.forgetPackage(packageKey, dir)
   for (const child of record.sources ?? []) {
     const childKey = sourceKeyOf(packageIdOf(packageKey), child.id)
     clearFailure(childKey)
@@ -849,8 +865,13 @@ export function uninstall(key: string): void {
   }
   clearFailure(packageKey)
   forget(packageKey)
-  forgetJar(dirOf(packageKey))
+  forgetJar(dir)
+  const stopped = dropSource(packageKey).catch(failure => {
+    log("warning", "mihon", `${packageIdOf(packageKey)} 的 worker 沒收掉`, failure)
+  })
+  remove(dir)
   log("info", "mihon", `已移除 ${packageIdOf(packageKey)}`)
+  return stopped
 }
 
 

@@ -1,4 +1,4 @@
-import { Button, Divider, HStack, Image, Navigation, ProgressView, Spacer, VStack, useState } from "scripting"
+import { Button, Divider, HStack, Image, Navigation, ProgressView, Spacer, VStack, useEffect, useRef, useState } from "scripting"
 
 import { useTint } from "../../app/theme"
 import { useSubscription } from "../../app/useSubscription"
@@ -12,10 +12,9 @@ import type { InstalledSource } from "../../sources/registry"
 
 const POSITIVE = -1
 
-function CancelToolbar() {
-  const dismiss = Navigation.useDismiss()
+function CancelToolbar({ onPress }: { onPress: () => void }) {
   return (
-    <Button action={dismiss} buttonStyle="plain" accessibilityLabel={t("common.cancel")}>
+    <Button action={onPress} buttonStyle="plain" accessibilityLabel={t("common.cancel")}>
       <Image systemName="xmark" font="subheadline" fontWeight="semibold" foregroundStyle="label" />
     </Button>
   )
@@ -33,6 +32,13 @@ export function MihonDialogSheet({
   useSubscription(subscribeLocale)
   const dismiss = Navigation.useDismiss()
   const tint = useTint()
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const [dialog, setDialog] = useState<MihonDialog>(initial)
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(initial.fields.map(field => [field.id, field.text]))
@@ -46,8 +52,10 @@ export function MihonDialogSheet({
     setNotice(null)
     try {
       const step = await dialogAction(source, dialog, button.which, values)
+      if (!alive.current) return
       if (step.dialog) {
         setDialog(step.dialog)
+        setValues(Object.fromEntries(step.dialog.fields.map(field => [field.id, field.text])))
         if (step.toasts.length > 0) setNotice({ tone: "info", text: step.toasts.join("\n") })
         setPending(null)
         return
@@ -55,10 +63,20 @@ export function MihonDialogSheet({
       onToasts(step.toasts)
       dismiss()
     } catch (error) {
+      if (!alive.current) return
       setNotice({ tone: "error", text: error instanceof Error ? error.message : String(error) })
       setPending(null)
     }
   }
+
+  const [CancelButton] = useState(() => () => (
+    <CancelToolbar
+      onPress={() => {
+        alive.current = false
+        dismiss()
+      }}
+    />
+  ))
 
   const positive = dialog.buttons.filter(button => button.which === POSITIVE)
   const others = dialog.buttons.filter(button => button.which !== POSITIVE)
@@ -78,7 +96,7 @@ export function MihonDialogSheet({
   }
 
   return (
-    <PageScroll title={dialog.title} leading={CancelToolbar}>
+    <PageScroll title={dialog.title} leading={CancelButton}>
       {notice ? <NoticeBanner tone={notice.tone} text={notice.text} /> : null}
 
       <CardGroup footnote={dialog.message || undefined}>

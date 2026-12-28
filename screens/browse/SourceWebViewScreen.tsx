@@ -36,29 +36,32 @@ export function SourceWebViewScreen({ sourceKey, title }: { sourceKey: string; t
   if (!webRef.current) webRef.current = new MihonWebView(new WebViewController({ ephemeral: true }))
   const web = webRef.current
   const controller = web.controller
+  const aliveRef = useRef(true)
   const [state, setState] = useState<WebViewState | null>(null)
   const [message, setMessage] = useState<string | null>(null)
 
   async function start(): Promise<void> {
+    if (!aliveRef.current) return
     setMessage(null)
     try {
       const source = findSource(sourceKey)
       if (!source) throw new Error(t("sources.mihon.missing"))
       await web.start(source)
     } catch (error) {
+      if (!aliveRef.current) return
       setMessage(t("common.loadFailed", { message: messageOf(error) }))
     }
   }
 
   useEffect(() => {
-    let alive = true
+    aliveRef.current = true
     const listener = (event: WebViewEvent) => {
-      if (alive) setState(event.state)
+      if (aliveRef.current) setState(event.state)
     }
     for (const type of EVENTS) void controller.addEventListener(type, listener)
     void start()
     return () => {
-      alive = false
+      aliveRef.current = false
       void web
         .finish()
         .catch(error => log("warning", "mihon", `${sourceKey} 的網頁 cookie 沒寫回 dexvm`, error))
@@ -74,8 +77,10 @@ export function SourceWebViewScreen({ sourceKey, title }: { sourceKey: string; t
   async function clearCookies(): Promise<void> {
     try {
       await web.clearCookies()
+      if (!aliveRef.current) return
       controller.reload()
     } catch (error) {
+      if (!aliveRef.current) return
       setMessage(t("common.failed", { message: messageOf(error) }))
     }
   }
