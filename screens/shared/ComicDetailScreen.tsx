@@ -274,6 +274,7 @@ export function ComicDetailScreen({
   const tintColor = String(tint.tint[useResolvedColorScheme()]) as Color
   const [detail, setDetail] = useState<ComicPage | null>(() => readDetailCache(initialSourceKey, initialComicId) ?? null)
   const [status, setStatus] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const [reverseOrder, setReverseOrder] = useState(false)
   const [descExpanded, setDescExpanded] = useState(false)
   const [selecting, setSelecting] = useState(false)
@@ -312,7 +313,7 @@ export function ComicDetailScreen({
     return () => {
       alive = false
     }
-  }, [sourceKey, comicId])
+  }, [sourceKey, comicId, attempt])
 
   const chapters: ChapterRef[] = useMemo(
     () => (detail ? library.readerChapters(detail) : []),
@@ -444,6 +445,10 @@ export function ComicDetailScreen({
               setPendingTitle(nextTitle)
               setSelecting(false)
               setSelectedIds([])
+              setSelectedGroup("")
+              setAmbientImage(null)
+              setStatus(null)
+              setDetail(readDetailCache(ref.sourceKey, ref.comicId) ?? null)
               setActive(ref)
             }}
           />
@@ -623,8 +628,13 @@ export function ComicDetailScreen({
 
       {}
       {!detail && status ? (
-        <VStack padding={pageInsets} frame={{ maxWidth: "infinity" }}>
+        <VStack spacing={12} padding={pageInsets} frame={{ maxWidth: "infinity" }}>
           <NoticeBanner tone="error" text={status} />
+          <Chip
+            icon="arrow.clockwise"
+            text={t("common.retry")}
+            onTap={() => setAttempt(value => value + 1)}
+          />
         </VStack>
       ) : null}
       {!detail && !status ? <DetailSkeleton cover={heroCoverSize(heroContainerWidth)} /> : null}
@@ -804,7 +814,12 @@ export function ComicDetailScreen({
               {detail.comments ? (
                 <NavigationLink
                   destination={
-                    <CommentScreen sourceKey={sourceKey} comicId={comicId} subId={detail.subId} />
+                    <CommentScreen
+                      sourceKey={sourceKey}
+                      comicId={comicId}
+                      subId={detail.subId}
+                      canPostComment={detail.canPostComment}
+                    />
                   }
                   buttonStyle="plain"
                   accessibilityLabel={t("comments.title")}

@@ -22,7 +22,6 @@ export default {
   reload: "重新載入",
 
   searchInSource: "搜尋 {name}",
-  searching: "搜尋中…",
 
   hotPicks: "熱門推薦",
   home: "首頁",

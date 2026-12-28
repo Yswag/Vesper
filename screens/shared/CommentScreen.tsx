@@ -25,6 +25,7 @@ import { useSubscription } from "../../app/useSubscription"
 import { PageBackground, useTint } from "../../app/theme"
 import { subscribe as subscribeLocale, t } from "../../i18n"
 import { formatCommentTime } from "./commentTime"
+import { Chip } from "../../design/chip"
 import { glass, scrollTopBar } from "../../design/glass"
 import { Card } from "../../design/layout"
 import { ActionRow } from "../../design/rows"
@@ -39,6 +40,7 @@ import {
   rect,
 } from "../../design/tokens"
 import { SourceAccountScreen } from "../settings/SourceAccountScreen"
+import { subscribeSources } from "../../sources/registry"
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -305,10 +307,12 @@ export function CommentScreen({
   sourceKey,
   comicId,
   subId,
+  canPostComment,
 }: {
   sourceKey: string
   comicId: string
   subId?: string
+  canPostComment: boolean
 }) {
   const library = comicLibrary()
   const tint = useTint()
@@ -317,11 +321,13 @@ export function CommentScreen({
   const [page, setPage] = useState(0)
   const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [status, setStatus] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [moreError, setMoreError] = useState<string | null>(null)
 
-  useSubscription(subscribeLocale)
+  useSubscription(subscribeLocale, subscribeSources)
 
   const alive = useRef(true)
+  const requestRef = useRef(0)
   useEffect(() => {
     alive.current = true
     return () => {
@@ -330,23 +336,37 @@ export function CommentScreen({
   }, [])
 
   async function fetchPage(targetPage: number, replace: boolean) {
+    const id = ++requestRef.current
+    const current = () => alive.current && requestRef.current === id
     setLoading(true)
+    setError(null)
+    setMoreError(null)
     try {
       const result = await library.comments({ sourceKey, comicId, subId }, targetPage)
-      if (!alive.current) return
+      if (!current()) return
       setComments(previous => (replace ? result.comments : [...previous, ...result.comments]))
       setHasMore(result.hasMore)
       setPage(targetPage)
-      setStatus(null)
-    } catch (error) {
-      if (alive.current) setStatus(messageOf(error))
+    } catch (failure) {
+      if (!current()) return
+      const message = messageOf(failure)
+      if (replace) setError(message)
+      else setMoreError(message)
     } finally {
-      if (alive.current) setLoading(false)
+      if (current()) setLoading(false)
     }
   }
 
   useEffect(() => {
+    setComments([])
+    setHasMore(false)
+    setPage(0)
+    setError(null)
+    setMoreError(null)
     void fetchPage(1, true)
+    return () => {
+      requestRef.current += 1
+    }
   }, [sourceKey, comicId])
 
   async function postComment(content: string) {
@@ -363,8 +383,17 @@ export function CommentScreen({
     ])
   }
 
+  function failure(message: string, onRetry: () => void) {
+    return (
+      <VStack spacing={12} frame={{ maxWidth: "infinity" }}>
+        <NoticeBanner tone="error" text={t("comments.loadFailed")} detail={message} />
+        <Chip icon="arrow.clockwise" text={t("common.retry")} onTap={onRetry} />
+      </VStack>
+    )
+  }
+
   const needsLogin = info?.needsLogin === true
-  const empty = !loading && status === null && comments.length === 0
+  const empty = !loading && error === null && comments.length === 0
 
   return (
     <ZStack tabBarVisibility="hidden">
@@ -382,11 +411,11 @@ export function CommentScreen({
               scrollDismissesKeyboard="interactively"
               frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
               {...scrollTopBar(null)}
-              safeAreaInset={{
-                bottom: {
-                  content: <CommentComposerHost onPost={postComment} />,
-                },
-              }}
+              safeAreaInset={
+                canPostComment
+                  ? { bottom: { content: <CommentComposerHost onPost={postComment} /> } }
+                  : undefined
+              }
             >
               <VStack
                 spacing={cardGap}
@@ -402,9 +431,7 @@ export function CommentScreen({
               >
                 {loading && comments.length === 0 ? <CommentSkeleton /> : null}
 
-                {!loading && status !== null ? (
-                  <NoticeBanner tone="error" text={t("comments.loadFailed")} detail={status} />
-                ) : null}
+                {!loading && error !== null ? failure(error, () => void fetchPage(1, true)) : null}
 
                 {needsLogin ? <LoginBanner sourceKey={sourceKey} /> : null}
 
@@ -428,15 +455,19 @@ export function CommentScreen({
                 ) : null}
 
                 {hasMore ? (
-                  <Card>
-                    <ActionRow
-                      icon="arrow.down.circle"
-                      iconColor={tint.tint}
-                      title={loading ? t("common.loadingMore") : t("comments.loadMore")}
-                      disabled={loading}
-                      onTap={() => void fetchPage(page + 1, false)}
-                    />
-                  </Card>
+                  moreError !== null ? (
+                    failure(moreError, () => void fetchPage(page + 1, false))
+                  ) : (
+                    <Card>
+                      <ActionRow
+                        icon="arrow.down.circle"
+                        iconColor={tint.tint}
+                        title={loading ? t("common.loadingMore") : t("comments.loadMore")}
+                        disabled={loading}
+                        onTap={() => void fetchPage(page + 1, false)}
+                      />
+                    </Card>
+                  )
                 ) : comments.length > 0 ? (
                   <ListFooter loading={false} />
                 ) : null}

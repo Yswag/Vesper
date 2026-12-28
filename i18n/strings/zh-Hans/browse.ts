@@ -22,7 +22,6 @@ export default {
   reload: "重新载入",
 
   searchInSource: "搜索 {name}",
-  searching: "搜索中…",
 
   hotPicks: "热门推荐",
   home: "首页",

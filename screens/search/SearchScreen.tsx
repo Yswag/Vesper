@@ -204,19 +204,23 @@ export function createSearchStore(deps: SearchStoreDeps): SearchStore {
 }
 
 function depsFor(library: ComicLibrary, setDraft: (keyword: string) => void): SearchStoreDeps {
-  let selections: Record<string, Array<string | null>> | null = null
-
   const rowsOf = (key: string): SearchOptionRow[] => library.source(key)?.searchOptions ?? []
 
-  const requestOf = (key: string): Array<string | null> => {
-    selections ??= loadSearchSelections()
-    return encodeSearchOptions(rowsOf(key), decodeSearchOptions(rowsOf(key), selections[key]))
+  const requestOf = (key: string, selections: Record<string, Array<string | null>>): Array<string | null> => {
+    const rows = rowsOf(key)
+    return encodeSearchOptions(rows, decodeSearchOptions(rows, selections[key]))
   }
 
   return {
     sources: () => library.sources(),
-    run: (keyword, onProgress, signal) =>
-      library.search({ keyword, optionsOf: requestOf }, progress => onProgress(progress.results), { signal }),
+    run: (keyword, onProgress, signal) => {
+      const selections = loadSearchSelections()
+      return library.search(
+        { keyword, optionsOf: key => requestOf(key, selections) },
+        progress => onProgress(progress.results),
+        { signal }
+      )
+    },
     history: { load: loadHistory, push: pushHistory, clear: clearHistory },
     setDraft,
   }

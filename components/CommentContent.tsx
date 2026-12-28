@@ -109,18 +109,17 @@ export function parseComment(html: string): CommentBody {
       }
       return true
     }
+    flush()
     if (tag === "a") {
       if (closing) close("a")
       else {
         const href = attr(body, "href")
         stack.push({ tag: "a", link: href && /^https?:/i.test(href) ? href : undefined })
       }
-      flush()
       return true
     }
     if (closing) close(tag)
     else stack.push({ tag, ...openStyle(tag, body) })
-    flush()
     return true
   }
 

@@ -22,7 +22,6 @@ export default {
   reload: "Reload",
 
   searchInSource: "Search {name}",
-  searching: "Searching…",
 
   hotPicks: "Popular picks",
   home: "Home",
