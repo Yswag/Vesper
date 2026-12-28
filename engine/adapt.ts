@@ -67,11 +67,6 @@ export function chapterEntries(chapters: unknown): Array<{ group: string; id: st
   return out
 }
 
-export function firstChapterId(chapters: unknown): string | null {
-  const list = chapterEntries(chapters)
-  return list.length > 0 ? list[0].id : null
-}
-
 export function resolveChapters(chapters: unknown, comicId: string): Array<{ group: string; id: string; title: string }> {
   const list = chapterEntries(chapters)
   if (list.length > 0) return list

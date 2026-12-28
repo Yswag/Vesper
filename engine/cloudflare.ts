@@ -86,7 +86,7 @@ export async function solveCloudflare(
         }
         wake = () => {
           wake = null
-          clearTimeout(timer)
+          timer.cancel()
           resolve()
         }
       })

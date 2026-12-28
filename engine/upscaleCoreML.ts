@@ -322,11 +322,6 @@ async function ensureEngine(wideBytes: number, narrowBytes: number, slotBytes: n
   return { ...ready, ...(buffers as Buffers) }
 }
 
-function bytesOf(view: Uint8Array): Data {
-  const buffer = view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer
-  return Data.fromArrayBuffer(buffer)!
-}
-
 function gcdRound(value: number): number {
   return Math.max(TILE, Math.floor(value / TILE) * TILE)
 }

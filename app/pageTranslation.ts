@@ -2,6 +2,7 @@ import type { ChapterSession } from "./comic"
 import { createEmitter, type Emitter } from "../engine/emitter"
 import { log } from "../engine/log"
 import { hasPro } from "../engine/pro"
+import { timerAfter, type TimerHandle } from "../engine/timers"
 import {
   AiTranslationError,
   disposeTranslateEngine,
@@ -131,7 +132,7 @@ export function createPageTranslations({
   let running: boolean = false
   let focused: Focus | null = null
   const visible: Map<ChapterSession, Set<string>> = new Map()
-  let memoryTimer: number | null = null
+  let memoryTimer: TimerHandle | null = null
   let attempt: number = 0
   let aiDown: boolean = false
   let notified: boolean = false
@@ -249,7 +250,8 @@ export function createPageTranslations({
   }
 
   function waitForMemory(): void {
-    memoryTimer ??= setTimeout(() => {
+    if (memoryTimer !== null) return
+    memoryTimer = timerAfter(() => {
       memoryTimer = null
       void pump()
     }, MEMORY_RETRY_MS)
@@ -471,7 +473,7 @@ export function createPageTranslations({
       abandonStale()
       unsubscribeModels()
       unsubscribeEngine()
-      if (memoryTimer !== null) clearTimeout(memoryTimer)
+      if (memoryTimer !== null) memoryTimer.cancel()
       if (used) void release().catch((error: unknown) => log("warning", "translate", "釋放翻譯引擎失敗", error))
     },
   }

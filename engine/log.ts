@@ -1,5 +1,5 @@
 import { createEmitter } from "./emitter"
-import { timerAfter } from "./timers"
+import { timerAfter, type TimerHandle } from "./timers"
 
 export type LogLevel = "debug" | "info" | "warning" | "error"
 
@@ -18,7 +18,7 @@ let nextId = 1
 
 const bus = createEmitter()
 
-let pendingNotify: ReturnType<typeof setTimeout> | null = null
+let pendingNotify: TimerHandle | null = null
 
 function scheduleNotify() {
   if (pendingNotify !== null) return
@@ -31,7 +31,7 @@ function scheduleNotify() {
 
 function notifyNow() {
   if (pendingNotify !== null) {
-    clearTimeout(pendingNotify)
+    pendingNotify.cancel()
     pendingNotify = null
   }
   bus.emit()

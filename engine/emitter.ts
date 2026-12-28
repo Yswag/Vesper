@@ -1,4 +1,4 @@
-import { timerAfter } from "./timers"
+import { timerAfter, type TimerHandle } from "./timers"
 
 export interface Emitter {
   emit(): void
@@ -14,7 +14,7 @@ export interface EmitterOptions {
 
 export function createEmitter(options: EmitterOptions = {}): Emitter {
   const listeners = new Set<() => void>()
-  let timer: ReturnType<typeof setTimeout> | null = null
+  let timer: TimerHandle | null = null
 
   function fire() {
     for (const listener of [...listeners]) {
@@ -33,7 +33,7 @@ export function createEmitter(options: EmitterOptions = {}): Emitter {
         fire()
         return
       }
-      if (timer !== null) clearTimeout(timer)
+      if (timer !== null) timer.cancel()
       timer = timerAfter(() => {
         timer = null
         fire()
@@ -42,7 +42,7 @@ export function createEmitter(options: EmitterOptions = {}): Emitter {
     },
     cancelPending() {
       if (timer === null) return
-      clearTimeout(timer)
+      timer.cancel()
       timer = null
     },
     subscribe(fn) {

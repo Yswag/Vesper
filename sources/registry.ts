@@ -230,24 +230,6 @@ export function setSourceEnabled(key: string, enabled: boolean) {
   reloadSource(key)
 }
 
-export function reorderSources(keys: string[]): boolean {
-  if (!store.reorderSources(keys)) return false
-  const byKey = new Map(current.map(entry => [entry.stored.key, entry]))
-  const ordered: InstalledSource[] = []
-  for (const key of keys) {
-    const entry = byKey.get(key)
-    if (!entry) continue
-    ordered.push(entry)
-    byKey.delete(key)
-  }
-  for (const entry of current) {
-    if (byKey.has(entry.stored.key)) ordered.push(entry)
-  }
-  if (ordered.length === current.length) current = ordered
-  bus.emit()
-  return true
-}
-
 export function reorderSourceGroups(ids: string[]): boolean {
   if (!reorderGroups(current, ids)) return false
   current = applyGroupOrder(current)

@@ -2,6 +2,7 @@ import { Convert } from "./convert"
 import { appDataRoot, ensureDir, exists, join, listDir, readText, remove, writeText } from "./fs"
 import { log } from "./log"
 import { createPageIndex, pageName, type PageIndex } from "./pagefiles"
+import { delay } from "./timers"
 
 const USED_MARKER = ".used"
 
@@ -285,7 +286,7 @@ export async function sweepPageCache(
 }
 
 function yieldToMain(): Promise<void> {
-  return new Promise<void>(resolve => setTimeout(resolve, 0))
+  return delay(0)
 }
 
 export async function pageCacheUsage(root: string = pageCacheRoot()): Promise<{ chapters: number; bytes: number }> {

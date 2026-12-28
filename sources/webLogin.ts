@@ -2,6 +2,7 @@ import type { Cookie } from "../engine/convert-types"
 import { bareHost, domainMatchesHost, getCookies, hostOf, setCookies } from "../engine/cookies"
 import { writeSourceData } from "../engine/host"
 import { log } from "../engine/log"
+import { timerAfter, type TimerHandle } from "../engine/timers"
 import { t } from "../i18n"
 
 export interface WebLoginSpec {
@@ -22,20 +23,22 @@ const CALLBACK_TIMEOUT_MS = 10000
 
 let running = false
 
-export function webLoginRunning(): boolean {
-  return running
-}
-
 function withTimeout<T>(task: Promise<T>, ms: number, what: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(t("sources.login.timeout", { subject: what, seconds: ms / 1000 }))), ms)
+    const expire = (): void => reject(new Error(t("sources.login.timeout", { subject: what, seconds: ms / 1000 })))
+    const timer = timerAfter(expire, ms)
+    if (timer === null) {
+      task.catch(() => {})
+      expire()
+      return
+    }
     task.then(
       value => {
-        clearTimeout(timer)
+        timer.cancel()
         resolve(value)
       },
       error => {
-        clearTimeout(timer)
+        timer.cancel()
         reject(error)
       }
     )
@@ -132,7 +135,7 @@ export async function runWebLogin(params: {
   const controller = new WebViewController({ ephemeral: true })
   const previous = getCookies(sourceKey, spec.url)
 
-  let timer: number | null = null
+  let timer: TimerHandle | null = null
   let polling = false
   let handlingSuccess = false
   let checkCalls = 0
@@ -147,16 +150,22 @@ export async function runWebLogin(params: {
   function stopPolling() {
     polling = false
     if (timer !== null) {
-      clearTimeout(timer)
+      timer.cancel()
       timer = null
     }
   }
 
   function schedule() {
     if (!polling || handlingSuccess) return
-    timer = setTimeout(() => {
+    const next = timerAfter(() => {
+      timer = null
       void tick()
     }, POLL_MS)
+    if (next === null) {
+      polling = false
+      return
+    }
+    timer = next
   }
 
   function isLoggedIn(url: string, title: string): boolean {

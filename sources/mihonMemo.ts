@@ -1,7 +1,7 @@
 import { Convert } from "../engine/convert"
 import { exists, join, listDir, readText, remove, writeText } from "../engine/fs"
 import { log } from "../engine/log"
-import { timerAfter } from "../engine/timers"
+import { timerAfter, type TimerHandle } from "../engine/timers"
 import { isFavorite } from "../library/bookshelf"
 
 import type { MihonChapter, MihonManga } from "./mihon"
@@ -37,7 +37,7 @@ const writes = new Map<string, number>()
 const knownBytes = new Map<string, number>()
 const usedTable = new Map<string, Map<string, number>>()
 const dirtyIndex = new Set<string>()
-const flushTimers = new Map<string, number>()
+const flushTimers = new Map<string, TimerHandle>()
 const sealedPackages = new Set<string>()
 const sealedDirs = new Set<string>()
 
@@ -355,10 +355,7 @@ function clearPackageState(packageKey: string, rootDir: string): void {
   }
   for (const [dir, timer] of [...flushTimers]) {
     if (!withinDir(dir, rootDir)) continue
-    try {
-      clearTimeout(timer)
-    } catch {
-    }
+    timer.cancel()
     flushTimers.delete(dir)
   }
   for (const dir of [...dirtyIndex]) if (withinDir(dir, rootDir)) dirtyIndex.delete(dir)

@@ -1,8 +1,5 @@
 import { Script } from "scripting"
 
-type Dismiss = (result?: any) => void
-
-let dismissFn: Dismiss | null = null
 const beforeExit: Array<() => void | Promise<void>> = []
 
 type ExitGate = () => "proceed" | "handled" | undefined | Promise<"proceed" | "handled" | undefined>
@@ -27,10 +24,6 @@ export async function runExitGates(): Promise<boolean> {
   return false
 }
 
-export function registerDismiss(fn: Dismiss) {
-  dismissFn = fn
-}
-
 export function onBeforeExit(task: () => void | Promise<void>) {
   beforeExit.push(task)
 }
@@ -43,10 +36,5 @@ export async function exitApp() {
     }
   }
   if (await runExitGates()) return
-  if (dismissFn) {
-    dismissFn()
-    setTimeout(() => Script.exit(), 400)
-    return
-  }
   Script.exit()
 }

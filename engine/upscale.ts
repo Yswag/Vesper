@@ -3,6 +3,7 @@ import { join, readBytes } from "./fs"
 import { log } from "./log"
 import { ortRuntimeFiles } from "./ortRuntime"
 import { requirePro } from "./pro"
+import { timerEvery, type TimerHandle } from "./timers"
 import { coreMLAvailable, isBackgroundGpuError, upscaleWithCoreML } from "./upscaleCoreML"
 import { MAX_OUTPUT_PIXELS, type UpscaleTarget } from "./upscalePlan"
 
@@ -485,12 +486,14 @@ async function executeInference(
   uploadedBuffer = null
 
   const inferStart = Date.now()
-  let cancelPoll: number | null = null
+  let cancelPoll: TimerHandle | null = null
   if (isCancelled) {
-    cancelPoll = setInterval(() => {
+    cancelPoll = timerEvery(() => {
       if (!isCancelled()) return
-      if (cancelPoll !== null) clearInterval(cancelPoll)
-      cancelPoll = null
+      if (cancelPoll !== null) {
+        cancelPoll.cancel()
+        cancelPoll = null
+      }
       void controller.evaluateJavaScript(`window.cancelRun = true; return true;`).catch(() => {})
     }, 100)
   }
@@ -500,7 +503,7 @@ async function executeInference(
       `return window.runACNet("http://127.0.0.1:${currentPort}/feed.jpg", ${runOptions(target)});`
     )
   } finally {
-    if (cancelPoll !== null) clearInterval(cancelPoll)
+    if (cancelPoll !== null) cancelPoll.cancel()
   }
 
   if (status === "cancelled" || (isCancelled && isCancelled())) {

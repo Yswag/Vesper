@@ -565,10 +565,6 @@ export function themeLayers(choice: ThemeChoice): DynamicShapeStyle[] {
   return layers
 }
 
-export function ThemeSwatch({ composition, palette }: { composition: string; palette: string }) {
-  return <Rectangle fill={themeLayers({ composition, palette })[0]} allowsHitTesting={false} />
-}
-
 export function PaletteDot({ palette, size = 30 }: { palette: Palette; size?: number }) {
   const fill: DynamicShapeStyle = {
     dark: {

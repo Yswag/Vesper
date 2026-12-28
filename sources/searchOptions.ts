@@ -52,19 +52,6 @@ export function defaultSearchValues(rows: SearchOptionRow[]): SearchOptionValue[
   return rows.map(row => row.initial)
 }
 
-function sameValue(a: SearchOptionValue, b: SearchOptionValue): boolean {
-  if (Array.isArray(a) || Array.isArray(b)) {
-    const left = Array.isArray(a) ? a : []
-    const right = Array.isArray(b) ? b : []
-    return left.length === right.length && left.every((value, index) => value === right[index])
-  }
-  return a === b
-}
-
-export function hasCustomSearchOptions(rows: SearchOptionRow[], values: SearchOptionValue[]): boolean {
-  return rows.some((row, index) => !sameValue(row.initial, values[index] ?? row.initial))
-}
-
 export function defaultSearchRequest(source: InstalledSource): Array<string | null> {
   const rows = searchOptionRows(source)
   return encodeSearchOptions(rows, defaultSearchValues(rows))

@@ -1,4 +1,5 @@
 import type { LocaleId } from "../../i18n"
+import { timerAfter } from "../timers"
 import { AiTranslationError } from "./errors"
 import type { SourceLanguage } from "./language"
 
@@ -101,8 +102,13 @@ function requestAssistant(prompt: string, { providerID, modelId }: AiModel): Pro
 
 function withTimeout<T>(task: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`no response in ${timeoutMs}ms`)), timeoutMs)
-    task.then(resolve, reject).finally(() => clearTimeout(timer))
+    const timer = timerAfter(() => reject(new Error(`no response in ${timeoutMs}ms`)), timeoutMs)
+    if (timer === null) {
+      task.catch(() => {})
+      reject(new Error("無法建立翻譯逾時計時器"))
+      return
+    }
+    task.then(resolve, reject).finally(() => timer.cancel())
   })
 }
 

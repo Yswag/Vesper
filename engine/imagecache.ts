@@ -98,8 +98,6 @@ export async function fetchProcessedImage(
   return bytes
 }
 
-const RETRY_LIMIT = 5
-
 async function askRetry(handler: () => unknown, fallbackUrl: string): Promise<ImageRequestSpec | null> {
   try {
     const result = await handler()
@@ -128,33 +126,26 @@ export function cachedImagePath(spec: ImageRequestSpec, sourceKey: string): Prom
   if (pending) return pending
 
   const task = (async () => {
-    let current = spec
-    let onLoadFailed = typeof spec.onLoadFailed === "function" ? spec.onLoadFailed : null
-    let retryLimit = RETRY_LIMIT
-
-    for (;;) {
+    const attempt = async (current: ImageRequestSpec): Promise<string> => {
+      const bytes = await fetchProcessedImage(current, sourceKey)
+      ensureDir(cacheDir())
+      FileManager.writeAsBytesSync(path, bytes)
       try {
-        const bytes = await fetchProcessedImage(current, sourceKey)
-        ensureDir(cacheDir())
-        FileManager.writeAsBytesSync(path, bytes)
-        try {
-          makeThumbnail(path, spec)
-        } catch (error) {
-          log("warning", "image", "縮圖降採樣失敗，先顯示原圖", error)
-        }
-
-        noteWritten(bytes.byteLength)
-        scheduleImageCacheCleanup()
-        return path
+        makeThumbnail(path, spec)
       } catch (error) {
-        if (retryLimit < 0 || !onLoadFailed) throw error
-        const handler = onLoadFailed
-        onLoadFailed = null
-        const next = await askRetry(handler, spec.url)
-        if (!next) throw error
-        current = next
-        retryLimit--
+        log("warning", "image", "縮圖降採樣失敗，先顯示原圖", error)
       }
+      noteWritten(bytes.byteLength)
+      scheduleImageCacheCleanup()
+      return path
+    }
+    try {
+      return await attempt(spec)
+    } catch (error) {
+      if (typeof spec.onLoadFailed !== "function") throw error
+      const next = await askRetry(spec.onLoadFailed, spec.url)
+      if (!next) throw error
+      return await attempt(next)
     }
   })()
 
@@ -392,16 +383,6 @@ export function purgeLegacyImageCacheOnce(): void {
   if (kv.contains(PURGE_FLAG)) return
   remove(cacheDir())
   kv.set(PURGE_FLAG, true)
-}
-
-export function cacheFileCount(): number | null {
-  try {
-    const dir = cacheDir()
-    if (!exists(dir)) return 0
-    return FileManager.readDirectorySync(dir).length
-  } catch {
-    return null
-  }
 }
 
 export { cacheDir }

@@ -223,26 +223,3 @@ export function setEnabled(key: string, enabled: boolean) {
   list[index] = { ...list[index], enabled, updatedAt: Date.now() }
   writeIndexOrKv(list)
 }
-
-export function reorderSources(keys: string[]): boolean {
-  const list = listSources()
-  const byKey = new Map(list.map(entry => [entry.key, entry]))
-  const ordered: StoredSource[] = []
-  for (const key of keys) {
-    const entry = byKey.get(key)
-    if (!entry) continue
-    ordered.push(entry)
-    byKey.delete(key)
-  }
-  for (const entry of list) {
-    if (byKey.has(entry.key)) ordered.push(entry)
-  }
-  if (ordered.length !== list.length) return false
-  if (!ordered.some((entry, index) => entry.key !== list[index].key)) return false
-  return writeIndexOrKv(ordered)
-}
-
-export function conflictingKeys(keys: string[]): string[] {
-  const installed = new Set(listSources().map(entry => entry.key))
-  return keys.filter(key => installed.has(key))
-}

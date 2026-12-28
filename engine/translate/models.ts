@@ -1,6 +1,7 @@
 import { createEmitter, type Emitter } from "../emitter"
 import { appDataRoot, ensureDir, exists, join, remove } from "../fs"
 import { log } from "../log"
+import { timerEvery, type TimerHandle } from "../timers"
 import type { SourceLanguage } from "./language"
 
 export type ModelRole = "regions" | "lines" | "text"
@@ -158,7 +159,7 @@ export function createModelStore(options: ModelStoreOptions): ModelStore {
     task.onProgress = ({ completedBytes }) => {
       job.bytes = before + completedBytes
     }
-    const resumer: number = setInterval(() => {
+    const resumer: TimerHandle | null = timerEvery(() => {
       if (!job.cancelled) void resumeIfSuspended(task)
     }, RESUME_INTERVAL_MS)
     try {
@@ -171,7 +172,7 @@ export function createModelStore(options: ModelStoreOptions): ModelStore {
       verified.add(file.name)
       job.bytes = before + file.bytes
     } finally {
-      clearInterval(resumer)
+      if (resumer !== null) resumer.cancel()
       task.onProgress = null
       remove(temp)
     }
@@ -182,7 +183,7 @@ export function createModelStore(options: ModelStoreOptions): ModelStore {
     if (job.cancelled) return false
     failure = null
     job.total = missingBytes(job.language)
-    const ticker: number = setInterval(changes.emit, PROGRESS_INTERVAL_MS)
+    const ticker: TimerHandle | null = timerEvery(changes.emit, PROGRESS_INTERVAL_MS)
     try {
       ensureDir(directory)
       const queue: DownloadManager.Queue = await DownloadManager.open({
@@ -204,7 +205,7 @@ export function createModelStore(options: ModelStoreOptions): ModelStore {
       log("warning", "translate", "模型下載失敗", error)
       return false
     } finally {
-      clearInterval(ticker)
+      if (ticker !== null) ticker.cancel()
       if (job.queue) {
         await discardTasks(job.queue).catch((error: unknown) => log("warning", "translate", "下載佇列清理失敗", error))
         job.queue.dispose()

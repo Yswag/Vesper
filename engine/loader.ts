@@ -1,6 +1,5 @@
 import type { HostContext } from "./globals"
 import { createGlobals } from "./globals"
-import { log } from "./log"
 
 const CLASS_PATTERN = /^\s*class\s+([a-zA-Z_$][\w$]*)\s+extends\s+ComicSource\b/m
 
@@ -190,8 +189,4 @@ export function detectCapabilities(code: string, instance: any): SourceCapabilit
     loginWithCookies: !!account.loginWithCookies,
     translation: !!instance?.translation && Object.keys(instance.translation ?? {}).length > 0,
   }
-}
-
-export function logLoad(meta: SourceMeta) {
-  log("info", "source", `已載入 ${meta.name} (${meta.key}) v${meta.version}`)
 }

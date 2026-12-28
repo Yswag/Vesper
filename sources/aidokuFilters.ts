@@ -161,22 +161,6 @@ function sameValue(a: AidokuFilterValue, b: AidokuFilterValue): boolean {
   return a === b
 }
 
-export function hasCustomFilterValues(rows: AidokuFilterRow[], values: AidokuFilterValue[]): boolean {
-  return rows.some((row, index) => !sameValue(defaultFilterValue(row), values[index] ?? defaultFilterValue(row)))
-}
-
-export function activeFilterCount(rows: AidokuFilterRow[], values: AidokuFilterValue[]): number {
-  return rows.filter((row, index) => {
-    const value = values[index] ?? defaultFilterValue(row)
-    if (row.kind === "text") return text(value) !== ""
-    if (row.kind === "multi") return typeof value === "object" && value !== null && "included" in value
-      ? value.included.length + value.excluded.length > 0
-      : false
-    if (row.kind === "check") return value === true
-    return !sameValue(defaultFilterValue(row), value)
-  }).length
-}
-
 export function encodeFilters(rows: AidokuFilterRow[], values: AidokuFilterValue[]): AidokuFilterDescriptor[] {
   const out: AidokuFilterDescriptor[] = []
   rows.forEach((row, index) => {

@@ -8,7 +8,7 @@ import { requirePro } from "../pro"
 import { isCloudflareChallenge } from "../cloudflareDetect"
 import { dexvmAssets } from "../mihon/dexvm"
 import { mihonUserAgent } from "../mihon/network"
-import { timerAfter, timerEvery, type TimerHandle } from "../timers"
+import { delay, timerAfter, timerEvery, type TimerHandle } from "../timers"
 
 const CALL_TIMEOUT_MS = 15_000
 const LOAD_TIMEOUT_MS = 30_000
@@ -127,7 +127,7 @@ export function setSourceSettingWriter(writer: (key: string, name: string, value
 let generation = 0
 let idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS
 let workerLimit = DEFAULT_WORKER_LIMIT
-let idleTimer: number | null = null
+let idleTimer: TimerHandle | null = null
 let lastActivity = 0
 
 
@@ -324,7 +324,7 @@ function touch(sourceKey?: string): void {
 
 function scheduleIdle(): void {
   if (idleTimer !== null) {
-    clearTimeout(idleTimer)
+    idleTimer.cancel()
     idleTimer = null
   }
   if (!controller && !server) return
@@ -332,14 +332,10 @@ function scheduleIdle(): void {
   let due = lastActivity + idleTimeoutMs
   for (const slot of slots.values()) due = Math.min(due, slot.lastUsed + idleTimeoutMs)
   const remaining = Math.max(0, due - now)
-  try {
-    idleTimer = setTimeout(() => {
-      idleTimer = null
-      void disposeWhenIdle()
-    }, remaining)
-  } catch {
+  idleTimer = timerAfter(() => {
     idleTimer = null
-  }
+    void disposeWhenIdle()
+  }, remaining)
 }
 
 async function disposeWhenIdle(): Promise<void> {
@@ -439,10 +435,16 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
       settled = true
       reject(new Error(`${label} timed out after ${ms}ms`))
     }, ms)
+    if (timer === null) {
+      promise.catch(() => {})
+      settled = true
+      reject(new Error(`${label} timed out after ${ms}ms`))
+      return
+    }
     const finish = (fn: () => void): void => {
       if (settled) return
       settled = true
-      if (timer !== null) clearTimeout(timer)
+      timer.cancel()
       fn()
     }
     promise.then(
@@ -711,7 +713,7 @@ async function mihonSleepResponse(request: HttpRequest): Promise<HttpResponse> {
   const requested = Number(jsonBody(request)?.ms)
   const ms = Number.isFinite(requested) ? Math.min(Math.max(0, requested), MIHON_SLEEP_CAP_MS) : 0
   mihonSleeps += 1
-  if (ms > 0) await new Promise<void>(resolve => setTimeout(() => resolve(), ms))
+  if (ms > 0) await delay(ms)
   return staticResponse(new Uint8Array(0), "application/octet-stream")
 }
 
@@ -777,7 +779,7 @@ async function waitForHostReady(target: WebViewController): Promise<void> {
       if (ready === true) return
     } catch {
     }
-    await new Promise<void>((resolve) => setTimeout(() => resolve(), 100))
+    await delay(100)
   }
   throw new Error("source host page did not become ready")
 }
@@ -942,7 +944,7 @@ function keepAwake(): boolean {
 function releaseAwake(): void {
   awakeCount = Math.max(0, awakeCount - 1)
   if (awakeCount > 0 || awakeTimer === null) return
-  clearInterval(awakeTimer)
+  awakeTimer.cancel()
   awakeTimer = null
 }
 
@@ -965,7 +967,7 @@ async function runTask(sourceKey: string, startScript: (id: number) => string, t
   })
   const cleanup = (): void => {
     if (timer !== null) {
-      clearTimeout(timer)
+      timer.cancel()
       timer = null
     }
     taskWaiters.delete(id)
@@ -991,6 +993,10 @@ async function runTask(sourceKey: string, startScript: (id: number) => string, t
   timer = timerAfter(() => {
     complete(new SourceWorkerError(`${label} timed out after ${timeoutMs}ms`, waiter.epoch))
   }, timeoutMs)
+  if (timer === null) {
+    complete(new SourceWorkerError(`${label} timed out after ${timeoutMs}ms`, waiter.epoch))
+    return await result
+  }
   awake = keepAwake()
   function untilSettled<T>(operation: Promise<T>): Promise<T> {
     return Promise.race([
@@ -1389,13 +1395,17 @@ export function waitSourcePageJob(
       const workerEpoch = sourceKey ? workerEpochOfSlot(sourceKey) : undefined
       discardPageJob(token, new SourceWorkerError(`${label} timed out after ${timeoutMs}ms`, workerEpoch))
     }, timeoutMs)
+    if (job.timer === null) {
+      const workerEpoch = sourceKey ? workerEpochOfSlot(sourceKey) : undefined
+      discardPageJob(token, new SourceWorkerError(`${label} timed out after ${timeoutMs}ms`, workerEpoch))
+    }
   })
 }
 
 function discardPageJob(token: string, error: Error): void {
   const job = pageJobs.get(token)
   if (!job) return
-  if (job.timer !== null) clearTimeout(job.timer)
+  if (job.timer !== null) job.timer.cancel()
   pageJobs.delete(token)
   job.reject(error)
 }
@@ -1403,7 +1413,7 @@ function discardPageJob(token: string, error: Error): void {
 function finishPageJob(token: string, bytes: Uint8Array): void {
   const job = pageJobs.get(token)
   if (!job) return
-  if (job.timer !== null) clearTimeout(job.timer)
+  if (job.timer !== null) job.timer.cancel()
   pageJobs.delete(token)
   job.resolve(bytes)
 }

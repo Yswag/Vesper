@@ -4,6 +4,7 @@ import { join } from "../fs"
 import { log } from "../log"
 import { ortRuntimeFiles } from "../ortRuntime"
 import { ProRequiredError, requirePro } from "../pro"
+import { timerEvery, type TimerHandle } from "../timers"
 import type { SourceLanguage } from "./language"
 import type { RecognizedPage, VerticalRange } from "./layout"
 import { ModelsMissingError, type ModelRole, type ModelStore } from "./models"
@@ -141,7 +142,7 @@ export function createPageRecognizer({
     activeImages = pieces.map(piece => piece.image)
     requestId++
     let cancelSent: boolean = false
-    const poll: number = setInterval(() => {
+    const poll: TimerHandle | null = timerEvery(() => {
       if (cancelSent || !isCancelled()) return
       cancelSent = true
       void view.evaluateJavaScript("window.cancelRun = true; return true").catch(() => undefined)
@@ -153,7 +154,7 @@ export function createPageRecognizer({
       )
       return JSON.parse(raw) as RecognizedPage | null
     } finally {
-      clearInterval(poll)
+      if (poll !== null) poll.cancel()
       activeImages = []
     }
   }
