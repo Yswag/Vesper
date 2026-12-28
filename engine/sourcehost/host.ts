@@ -523,18 +523,14 @@ export interface SourceChallenge {
 
 const CHALLENGE_TTL_MS = 120_000
 
-let pendingChallenge: SourceChallenge | null = null
+const pendingChallenges = new Map<string, SourceChallenge>()
 
 export function takeSourceChallenge(sourceKey: string): SourceChallenge | null {
-  if (!pendingChallenge) return null
-  if (Date.now() - pendingChallenge.at > CHALLENGE_TTL_MS) {
-    pendingChallenge = null
-    return null
-  }
-  if (pendingChallenge.sourceKey !== sourceKey) return null
-  const value = pendingChallenge
-  pendingChallenge = null
-  return value
+  const pending = pendingChallenges.get(sourceKey)
+  if (!pending) return null
+  pendingChallenges.delete(sourceKey)
+  if (Date.now() - pending.at > CHALLENGE_TTL_MS) return null
+  return pending
 }
 
 function headerOf(headers: Record<string, string>, name: string): string {
@@ -586,12 +582,16 @@ export async function performProxy(
   }
 
   if (sourceKey && isCloudflareChallenge(response.status, outHeaders, buffer)) {
-    pendingChallenge = {
+    const now = Date.now()
+    for (const [key, value] of pendingChallenges) {
+      if (now - value.at > CHALLENGE_TTL_MS) pendingChallenges.delete(key)
+    }
+    pendingChallenges.set(sourceKey, {
       sourceKey,
       url: finalUrl,
       userAgent: headerOf(headers, "user-agent") || (request.engine === "mihon" ? mihonUserAgent() : ""),
-      at: Date.now(),
-    }
+      at: now,
+    })
     log("info", "sourcehost", `${sourceKey} 的代理請求遇到 Cloudflare 挑戰，交給呼叫端過盾`)
   }
 

@@ -32,6 +32,7 @@ export default {
   pageUnreadable: "Page {n} cannot be read (the file is missing or damaged)",
 
   verificationTitle: "Complete the security check ({name})",
+  verificationClosed: "The verification window was closed",
   verificationTimeout: "The verification timed out ({seconds}s)",
 
   aidoku: {

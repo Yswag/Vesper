@@ -1,4 +1,4 @@
-import { hostOf } from "../engine/cookies"
+import { bareHost, hostOf } from "../engine/cookies"
 import type { AidokuWebLoginData } from "./aidoku"
 import { dumpLocalStorage } from "./webLogin"
 
@@ -11,10 +11,6 @@ interface LoginCookie {
   name?: string
   value?: string | null
   domain?: string | null
-}
-
-function bareHost(value: string): string {
-  return (value || "").split(":")[0].replace(/^\./, "").toLowerCase()
 }
 
 function sameSite(domain: string, host: string): boolean {

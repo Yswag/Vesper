@@ -10,17 +10,42 @@ function storageKey(sourceKey: string) {
   return PREFIX + sourceKey
 }
 
+function normalizeCookies(raw: Cookie[]): Cookie[] {
+  const list: Cookie[] = []
+  const at = new Map<string, number>()
+  for (const item of raw ?? []) {
+    if (!item?.name) continue
+    const cookie: Cookie = { name: item.name, value: item.value ?? "", domain: bareHost(item.domain ?? "") }
+    const id = `${cookie.name}\u0000${cookie.domain}`
+    const index = at.get(id)
+    if (index !== undefined) {
+      list[index] = cookie
+      continue
+    }
+    at.set(id, list.length)
+    list.push(cookie)
+  }
+  return list
+}
+
 function load(sourceKey: string): Cookie[] {
   const hit = cache.get(sourceKey)
   if (hit) return hit
-  let list: Cookie[] = []
+  let raw: unknown = null
   try {
-    const raw = kv.get(storageKey(sourceKey))
-    if (Array.isArray(raw)) list = raw as Cookie[]
+    raw = kv.get(storageKey(sourceKey))
   } catch {
-    list = []
+    raw = null
   }
+  const source = Array.isArray(raw) ? (raw as Cookie[]) : []
+  const list = normalizeCookies(source)
   cache.set(sourceKey, list)
+  if (Array.isArray(raw) && JSON.stringify(source) !== JSON.stringify(list)) {
+    try {
+      kv.set(storageKey(sourceKey), list)
+    } catch {
+    }
+  }
   return list
 }
 
@@ -38,12 +63,17 @@ export function hostOf(url: string): string {
 }
 
 export function bareHost(value: string): string {
-  return String(value ?? "").replace(/:\d+$/, "").toLowerCase()
+  return String(value ?? "")
+    .trim()
+    .replace(/^\.+/, "")
+    .replace(/:\d+$/, "")
+    .toLowerCase()
 }
 
 export function domainMatchesHost(domain: string, host: string): boolean {
   if (!domain) return true
-  const d = bareHost(domain.replace(/^\./, ""))
+  const d = bareHost(domain)
+  if (!d) return false
   const h = bareHost(host)
   return h === d || h.endsWith("." + d)
 }
@@ -62,7 +92,7 @@ export function setCookies(sourceKey: string, url: string, cookies: Cookie[]) {
   const list = load(sourceKey).slice()
   for (const incoming of cookies ?? []) {
     if (!incoming?.name) continue
-    const domain = incoming.domain || bareHost(host)
+    const domain = bareHost(incoming.domain) || bareHost(host)
     const idx = list.findIndex(c => c.name === incoming.name && bareHost(c.domain) === domain)
     const next: Cookie = { name: incoming.name, value: incoming.value ?? "", domain }
     if (idx >= 0) list[idx] = next
@@ -127,7 +157,7 @@ function parseSetCookie(header: string): SetCookie | null {
     const cut = attr.indexOf("=")
     const key = (cut < 0 ? attr : attr.slice(0, cut)).trim().toLowerCase()
     const raw = cut < 0 ? "" : attr.slice(cut + 1).trim()
-    if (key === "domain" && raw) domain = raw.replace(/^\./, "").toLowerCase()
+    if (key === "domain" && raw) domain = bareHost(raw)
     else if (key === "max-age") {
       const seconds = Number(raw)
       if (Number.isFinite(seconds)) maxAge = seconds
@@ -181,7 +211,7 @@ export function absorbResponseCookies(sourceKey: string, url: string, response: 
   setCookies(
     sourceKey,
     url,
-    incoming.map(c => ({ name: c.name, value: c.value, domain: c.domain || host }))
+    incoming.map(c => ({ name: c.name, value: c.value, domain: c.domain || bareHost(host) }))
   )
 }
 

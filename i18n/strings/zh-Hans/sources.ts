@@ -32,6 +32,7 @@ export default {
   pageUnreadable: "第 {n} 页读不到（文件不存在或已损坏）",
 
   verificationTitle: "请完成安全验证 ({name})",
+  verificationClosed: "已关闭验证窗口",
   verificationTimeout: "验证超时（{seconds} 秒）",
 
   aidoku: {

@@ -11,12 +11,15 @@ export function normalizeJar(raw: unknown): MihonJar {
   const jar: MihonJar = {}
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return jar
   for (const [scope, values] of Object.entries(raw as Record<string, unknown>)) {
-    if (!scope || !values || typeof values !== "object" || Array.isArray(values)) continue
+    if (!values || typeof values !== "object" || Array.isArray(values)) continue
+    const key = scopeOfDomain(scope)
+    if (!key) continue
     const entries: Record<string, string> = {}
     for (const [name, value] of Object.entries(values as Record<string, unknown>)) {
       if (name && typeof value === "string") entries[name] = value
     }
-    if (Object.keys(entries).length > 0) jar[scope] = entries
+    if (Object.keys(entries).length === 0) continue
+    jar[key] = { ...(jar[key] ?? {}), ...entries }
   }
   return jar
 }
@@ -49,18 +52,18 @@ export interface JarCookie {
 
 export function scopeOfDomain(domain: string): string {
   const trimmed = String(domain ?? "").trim()
-  const host = bareHost(trimmed.replace(/^\./, ""))
+  const host = bareHost(trimmed)
   if (!host) return ""
   return trimmed.startsWith(".") ? `.${host}` : host
 }
 
 export function jarWithSite(jar: MihonJar, url: string, cookies: readonly JarCookie[]): { jar: MihonJar; removed: number } {
   const cleared = jarWithoutUrl(jar, url)
-  const next: MihonJar = {}
-  for (const [scope, values] of Object.entries(cleared.jar)) next[scope] = { ...values }
+  const next = normalizeJar(cleared.jar)
   for (const cookie of cookies) {
-    if (!cookie.scope || !cookie.name || !cookie.value) continue
-    next[cookie.scope] = { ...(next[cookie.scope] ?? {}), [cookie.name]: cookie.value }
+    const scope = scopeOfDomain(cookie.scope)
+    if (!scope || !cookie.name || !cookie.value) continue
+    next[scope] = { ...(next[scope] ?? {}), [cookie.name]: cookie.value }
   }
   return { jar: next, removed: cleared.removed }
 }

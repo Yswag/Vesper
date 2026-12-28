@@ -302,13 +302,17 @@ async function perform(
     if (fromSource && !asBytes && isCloudflareChallenge(result.status, result.headers, result.body)) {
       log("info", "http", `偵測到 Cloudflare 挑戰 (${result.status}): ${shortUrl(url)}，嘗試自動過盾`)
       undo?.()
-      const targetUa = headers["user-agent"] || WEB_UA
+      const uaKey = Object.keys(headers).find(name => name.toLowerCase() === "user-agent")
+      const targetUa = (uaKey ? headers[uaKey] : "") || WEB_UA
       await solveCloudflare(sourceKey, url, targetUa)
 
       log("info", "http", `過盾成功，重新發送請求: ${shortUrl(url)}`)
       const freshCookie = cookieHeader(sourceKey, url)
       const retryHeaders = { ...headers }
-      if (freshCookie) retryHeaders["cookie"] = freshCookie
+      if (freshCookie) {
+        const cookieKey = Object.keys(retryHeaders).find(name => name.toLowerCase() === "cookie") ?? "cookie"
+        retryHeaders[cookieKey] = mergeCookieHeader(retryHeaders[cookieKey], freshCookie)
+      }
       const retryResponse = await fetch(url, {
         method,
         headers: retryHeaders,
