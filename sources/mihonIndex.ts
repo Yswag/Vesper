@@ -26,6 +26,7 @@ export interface MihonIndexResult {
 const PACKAGE_PATTERN = /^[A-Za-z0-9._]+$/
 const JSON_ARRAY = 0x5b
 const JSON_OBJECT = 0x7b
+const PROTOBUF_NAME_TAG = 0x0a
 const MAX_FOLLOW = 4
 const CONTENT_WARNING_NSFW = 3
 const LEGACY_NSFW = 1
@@ -58,7 +59,9 @@ export function mihonIndexSchema(raw: unknown): MihonIndexSchema | null {
   const root = recordOf(raw)
   if (!root) return null
   const list = recordOf(root.extensionList)
-  if (list && Array.isArray(list.extensions)) return "extension-list"
+  if ((list && Array.isArray(list.extensions)) || textOfValue(root.extensionListUrl) !== undefined) {
+    return "extension-list"
+  }
   const meta = recordOf(root.meta)
   if (meta && typeof meta.signingKeyFingerprint === "string") return "legacy-repo"
   return null
@@ -222,10 +225,31 @@ function legacyExtensionOfJson(value: unknown, base: string): IndexExtension {
 
 function parseJson(bytes: Uint8Array): unknown {
   try {
-    return JSON.parse(utf8.decode(bytes))
+    return JSON.parse(utf8.decode(bytes).replace(/^\uFEFF/, "").trimStart())
   } catch {
     throw new Error(t("sources.mihon.indexInvalid"))
   }
+}
+
+function parsesAsJson(bytes: Uint8Array): boolean {
+  try {
+    parseJson(bytes)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function jsonMarker(bytes: Uint8Array): "array" | "object" | null {
+  let index = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0
+  while (index < bytes.length) {
+    const byte = bytes[index]
+    if (byte === 0x20 || byte === 0x09 || byte === 0x0a || byte === 0x0d) index += 1
+    else break
+  }
+  const marker = bytes[index] === JSON_ARRAY ? "array" : bytes[index] === JSON_OBJECT ? "object" : null
+  if (marker !== null && bytes[0] === PROTOBUF_NAME_TAG && !parsesAsJson(bytes)) return null
+  return marker
 }
 
 async function fetchBytes(url: string): Promise<Uint8Array> {
@@ -279,7 +303,7 @@ function entriesOf(extensions: IndexExtension[], base: string): Pick<MihonIndexR
 
 async function extensionListOf(url: string, listUrl: string): Promise<IndexExtension[]> {
   const bytes = await followFetch(resolveRelative(url, listUrl))
-  if (bytes[0] === JSON_OBJECT) {
+  if (jsonMarker(bytes) === "object") {
     const root = recordOf(parseJson(bytes))
     const list = Array.isArray(root?.extensions) ? (root!.extensions as unknown[]) : []
     return list.map(extensionOfJson)
@@ -301,7 +325,7 @@ async function storeResult(store: DecodedStore, url: string): Promise<MihonIndex
 async function legacyResult(repo: Record<string, unknown>, repoUrl: string): Promise<MihonIndexResult> {
   const base = catalogBaseOf(repoUrl)
   const bytes = await followFetch(`${base}index.min.json`)
-  if (bytes[0] !== JSON_ARRAY) throw new Error(t("sources.mihon.indexInvalid"))
+  if (jsonMarker(bytes) !== "array") throw new Error(t("sources.mihon.indexInvalid"))
   const list = parseJson(bytes)
   if (!Array.isArray(list)) throw new Error(t("sources.mihon.indexInvalid"))
   const meta = recordOf(repo.meta)
@@ -324,14 +348,14 @@ async function follow(url: string, depth: number): Promise<MihonIndexResult> {
 export async function loadMihonIndex(url: string, body?: Uint8Array, depth = 0): Promise<MihonIndexResult> {
   if (depth > MAX_FOLLOW) throw new Error(t("sources.mihon.indexInvalid"))
   const bytes = maybeGunzip(body ?? (await fetchBytes(url)))
-  const first = bytes[0]
+  const marker = jsonMarker(bytes)
 
-  if (first === JSON_ARRAY) {
+  if (marker === "array") {
     if (!/\/index\.min\.json$/i.test(url)) throw new Error(t("sources.mihon.legacyUrl"))
     return follow(url.replace(/\/index\.min\.json$/i, "/repo.json"), depth)
   }
 
-  if (first !== JSON_OBJECT) return storeResult(protobufStoreOf(bytes), url)
+  if (marker !== "object") return storeResult(protobufStoreOf(bytes), url)
 
   const parsed = parseJson(bytes)
   if (mihonIndexSchema(parsed) === "legacy-repo") {

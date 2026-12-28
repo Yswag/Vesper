@@ -1,5 +1,6 @@
 import { createEmitter } from "../engine/emitter"
 import { appDataRoot, hasFileAccess, join, jsonFile } from "../engine/fs"
+import { log } from "../engine/log"
 import { kv } from "../engine/storage"
 
 import type { CatalogEntry } from "./catalog"
@@ -57,6 +58,38 @@ function isValid(entry: unknown): entry is StoredRepository {
   return Boolean(entry) && typeof (entry as StoredRepository).url === "string"
 }
 
+export function isCustomRepositoryName(repository: StoredRepository): boolean {
+  return repository.name !== repositoryNameFor(repository.url)
+}
+
+function mergeDuplicates(list: StoredRepository[]): StoredRepository[] {
+  const merged = new Map<string, StoredRepository>()
+  for (const entry of list) {
+    const key = repositoryKey(entry.url)
+    const existing = merged.get(key)
+    if (!existing) {
+      merged.set(key, entry)
+      continue
+    }
+    const base = entry.fetchedAt > existing.fetchedAt ? entry : existing
+    const other = base === entry ? existing : entry
+    const name = isCustomRepositoryName(base)
+      ? base.name
+      : isCustomRepositoryName(other)
+        ? other.name
+        : base.name
+    const combined: StoredRepository = {
+      ...base,
+      name,
+      addedAt: Math.min(existing.addedAt ?? entry.addedAt, entry.addedAt ?? existing.addedAt),
+    }
+    if (combined.meta === undefined && other.meta !== undefined) combined.meta = other.meta
+    if (combined.kind === undefined && other.kind !== undefined) combined.kind = other.kind
+    merged.set(key, combined)
+  }
+  return [...merged.values()]
+}
+
 export function kindOf(repository: StoredRepository): RepositoryKind {
   if (repository.kind === "aidoku-index") return "aidoku-index"
   if (repository.kind === "mihon-index") return "mihon-index"
@@ -73,10 +106,21 @@ const repositoryFile = jsonFile<RepositoryFile>({
 function readAll(): { list: StoredRepository[]; error?: string } {
   if (!hasFileAccess()) {
     const raw = kv.get(KV_KEY)
-    return { list: Array.isArray(raw) ? raw.filter(isValid) : [] }
+    const stored: StoredRepository[] = Array.isArray(raw) ? raw.filter(isValid) : []
+    const list = mergeDuplicates(stored)
+    if (list.length !== stored.length) kv.set(KV_KEY, list)
+    return { list }
   }
   const disk = repositoryFile.read()
-  if (disk.state === "ok") return { list: disk.value.repositories.filter(isValid) }
+  if (disk.state === "ok") {
+    const stored = disk.value.repositories.filter(isValid)
+    const list = mergeDuplicates(stored)
+    if (list.length !== stored.length) {
+      const failure = writeAll(list)
+      if (failure !== undefined) log("warning", "sources", "合併重複倉庫後寫入失敗", failure)
+    }
+    return { list }
+  }
   return { list: [], error: disk.state === "unreadable" ? disk.message : undefined }
 }
 
@@ -100,13 +144,15 @@ export function listRepositories(): StoredRepository[] {
 }
 
 export function getRepository(url: string): StoredRepository | undefined {
-  return readAll().list.find(entry => entry.url === url)
+  const key = repositoryKey(url)
+  return readAll().list.find(entry => repositoryKey(entry.url) === key)
 }
 
 export function saveRepository(repository: StoredRepository) {
   const { list, error } = readAll()
   if (error !== undefined) throw new Error(error)
-  const index = list.findIndex(entry => entry.url === repository.url)
+  const key = repositoryKey(repository.url)
+  const index = list.findIndex(entry => repositoryKey(entry.url) === key)
   if (index >= 0) list[index] = repository
   else list.push(repository)
   const failure = writeAll(list)
@@ -117,7 +163,8 @@ export function saveRepository(repository: StoredRepository) {
 export function removeRepository(url: string) {
   const { list, error } = readAll()
   if (error !== undefined) return
-  if (writeAll(list.filter(entry => entry.url !== url)) === undefined) bus.emit()
+  const key = repositoryKey(url)
+  if (writeAll(list.filter(entry => repositoryKey(entry.url) !== key)) === undefined) bus.emit()
 }
 
 export function repositoryNameFor(url: string): string {

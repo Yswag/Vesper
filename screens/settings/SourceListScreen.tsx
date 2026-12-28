@@ -3,14 +3,14 @@ import {
   useEffect, useObservable, useState,
 } from "scripting"
 
-import { availableSourceUpdates, checkSourceUpdates, subscribeSourceUpdates, updateSources } from "../../app/sourceUpdates"
+import { availableSourceUpdates, checkSourceUpdates, subscribeSourceUpdates, updateSources, type SourceCheckResult } from "../../app/sourceUpdates"
 import { PageBackground, useTint } from "../../app/theme"
 import { useSubscription } from "../../app/useSubscription"
 import { Chip } from "../../design/chip"
 import { scrollTopBar } from "../../design/glass"
 import { GroupHeader } from "../../design/layout"
 import { IconRow } from "../../design/rows"
-import { EmptyState, NoticeBanner } from "../../design/status"
+import { EmptyState, NoticeBanner, type NoticeTone } from "../../design/status"
 import { cardBackground, pageSpacing, palette, sourceIconSize, toneText } from "../../design/tokens"
 import { SourceAvatar } from "../../components/SourceAvatar"
 import { appDataRoot, hasFileAccess } from "../../engine/fs"
@@ -41,11 +41,17 @@ export interface UpdateRow {
   error?: string
 }
 
+export interface CheckNotice {
+  tone: NoticeTone
+  text: string
+  detail?: string
+}
+
 export interface SourceUpdatesPanel {
   rows: UpdateRow[]
   updating: boolean
   checking: boolean
-  checkFailed: number
+  checkNotice: CheckNotice | null
   onUpdate: (key: string) => void
   onUpdateAll: () => void
   onCheck: () => void
@@ -57,9 +63,9 @@ export function SourceListScreen() {
   const [runningKey, setRunningKey] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [checking, setChecking] = useState(false)
-  const [checkFailed, setCheckFailed] = useState(0)
+  const [checkNotice, setCheckNotice] = useState<CheckNotice | null>(null)
   useSubscription(notify => subscribeSourceUpdates(() => void withAnimation(notify)), subscribeLocale)
-  const updates = updateRowsOf(availableSourceUpdates())
+  const updates = updateRowsOf(availableSourceUpdates(), runningKey, errors)
 
   useEffect(() => {
     const refreshSources = () => rows.setValue(toRows())
@@ -87,22 +93,37 @@ export function SourceListScreen() {
     const targets = availableSourceUpdates().filter(update => keys.includes(groupIdOf(update.source.stored.key)))
     if (targets.length === 0) return
     setErrors(current => omit(current, keys))
-    const failed = await updateSources(targets, key => setRunningKey(groupIdOf(key)))
-    setRunningKey(null)
-    if (failed.size > 0) {
+    try {
+      const failed = await updateSources(targets, key => setRunningKey(groupIdOf(key)))
+      if (failed.size > 0) {
+        setErrors(current => ({
+          ...current,
+          ...Object.fromEntries([...failed].map(([key, message]) => [groupIdOf(key), message])),
+        }))
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
       setErrors(current => ({
         ...current,
-        ...Object.fromEntries([...failed].map(([key, message]) => [groupIdOf(key), message])),
+        ...Object.fromEntries(targets.map(update => [groupIdOf(update.source.stored.key), message])),
       }))
+    } finally {
+      setRunningKey(null)
     }
   }
 
   async function check() {
     if (checking) return
     setChecking(true)
-    const result = await checkSourceUpdates({ force: true })
-    setCheckFailed(result.failed.length)
-    setChecking(false)
+    try {
+      const result = await checkSourceUpdates({ force: true })
+      setCheckNotice(sourceCheckNotice(result, availableSourceUpdates().length > 0))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setCheckNotice({ tone: "error", text: t("common.failed", { message }) })
+    } finally {
+      setChecking(false)
+    }
   }
 
   return (
@@ -115,7 +136,7 @@ export function SourceListScreen() {
         rows: updates,
         updating: runningKey !== null,
         checking,
-        checkFailed,
+        checkNotice,
         onUpdate: key => void run([key]),
         onUpdateAll: () => void run(updates.map(row => row.key)),
         onCheck: () => void check(),
@@ -124,23 +145,45 @@ export function SourceListScreen() {
   )
 }
 
-function updateRowsOf(updates: ReturnType<typeof availableSourceUpdates>): UpdateRow[] {
+export function updateRowsOf(
+  updates: ReturnType<typeof availableSourceUpdates>,
+  runningKey: string | null = null,
+  errors: Record<string, string> = {}
+): UpdateRow[] {
   const groups = new Map(toRows().map(row => [row.id, row.group]))
   const rows = new Map<string, UpdateRow>()
   for (const update of updates) {
     const key = groupIdOf(update.source.stored.key)
     const group = groups.get(key)
     if (!group || rows.has(key)) continue
+    const error = errors[key]
     rows.set(key, {
       key,
       group,
       from: update.from,
       to: update.to,
       repositoryName: update.repository.name,
-      busy: false,
+      busy: runningKey === key,
+      ...(error !== undefined ? { error } : {}),
     })
   }
   return [...rows.values()]
+}
+
+export function sourceCheckNotice(result: SourceCheckResult, hasUpdates: boolean): CheckNotice | null {
+  if (result.offline) return { tone: "error", text: t("common.problem.network") }
+  if (result.failed.length > 0) {
+    const allFailed = result.checked > 0 && result.failed.length >= result.checked
+    return {
+      tone: "error",
+      text: allFailed
+        ? t("settings.sources.checkAllFailed", { n: result.failed.length })
+        : t("settings.sources.checkFailed", { n: result.failed.length }),
+      detail: result.failed.map(item => `${item.repository.name}: ${item.message}`).join("\n"),
+    }
+  }
+  if (result.checked === 0 || hasUpdates) return null
+  return { tone: "success", text: t("settings.sources.upToDate") }
 }
 
 function omit(record: Record<string, string>, keys: string[]): Record<string, string> {
@@ -172,6 +215,7 @@ export function SourceListView({
 }) {
   const count = rows.value.length
   const updateRows = updates?.rows ?? []
+  const checkNotice = updates?.checkNotice ?? null
   const [pendingKey, setPendingKey] = useState<string | null>(null)
 
   return (
@@ -197,11 +241,13 @@ export function SourceListView({
           </Section>
         ) : null}
 
-        {updates && updates.checkFailed > 0 && !updates.checking ? (
+        {updates && checkNotice && !updates.checking ? (
           <Section>
             <VStack {...bareRow} spacing={8} alignment="leading">
-              <NoticeBanner tone="error" text={t("settings.sources.checkFailed", { n: updates.checkFailed })} />
-              <Chip icon="arrow.clockwise" text={t("common.retry")} onTap={updates.onCheck} />
+              <NoticeBanner tone={checkNotice.tone} text={checkNotice.text} detail={checkNotice.detail} />
+              {checkNotice.tone === "error" ? (
+                <Chip icon="arrow.clockwise" text={t("common.retry")} onTap={updates.onCheck} />
+              ) : null}
             </VStack>
           </Section>
         ) : null}

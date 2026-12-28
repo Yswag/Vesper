@@ -263,22 +263,27 @@ export function RepositoryDetailScreen({
       }
     }
 
-    const workers = Array.from({ length: Math.min(concurrency, targetsToInstall.length) }, () => worker())
-    await Promise.all(workers)
+    try {
+      const workers = Array.from({ length: Math.min(concurrency, targetsToInstall.length) }, () => worker())
+      await Promise.all(workers)
 
-    const skippedCount = uniqueEntries.length - targetsToInstall.length
-    const failedPart = failedCount > 0 ? t("settings.repo.batchSummaryFailed", { failed: failedCount }) : ""
-    setStatus({
-      kind: failedCount > 0 ? "error" : "ready",
-      text: t("settings.repo.batchSummary", {
-        installed: successCount,
-        skipped: skippedCount,
-        failed: failedPart,
-      }),
-    })
-
-    setBatchProgress(null)
-    setBusy(false)
+      const skippedCount = uniqueEntries.length - targetsToInstall.length
+      const failedPart = failedCount > 0 ? t("settings.repo.batchSummaryFailed", { failed: failedCount }) : ""
+      setStatus({
+        kind: failedCount > 0 ? "error" : "ready",
+        text: t("settings.repo.batchSummary", {
+          installed: successCount,
+          skipped: skippedCount,
+          failed: failedPart,
+        }),
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setStatus({ kind: "error", text: t("common.failed", { message }) })
+    } finally {
+      setBatchProgress(null)
+      setBusy(false)
+    }
   }
 
   if (!loaded) {

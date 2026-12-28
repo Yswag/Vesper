@@ -133,6 +133,8 @@ export default {
     updateAll: "Update All",
     checkUpdates: "Check for Updates",
     checkFailed: { one: "{n} repository couldn't be checked", other: "{n} repositories couldn't be checked" },
+    checkAllFailed: { one: "All {n} repositories failed to check", other: "All {n} repositories failed to check" },
+    upToDate: "Up to date",
     versionChange: "v{from} → v{to} · {repository}",
     empty: "No manga sources installed yet",
     emptyDetail: "Pick sources from “Source repositories” above to install them (Venera and Aidoku are supported).",

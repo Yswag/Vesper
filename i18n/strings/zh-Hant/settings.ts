@@ -130,6 +130,8 @@ export default {
     updateAll: "全部更新",
     checkUpdates: "檢查更新",
     checkFailed: { one: "{n} 個倉庫檢查失敗", other: "{n} 個倉庫檢查失敗" },
+    checkAllFailed: { one: "全部 {n} 個倉庫檢查失敗", other: "全部 {n} 個倉庫檢查失敗" },
+    upToDate: "已是最新版本",
     versionChange: "v{from} → v{to} · {repository}",
     empty: "還沒有安裝任何漫畫源",
     emptyDetail: "從上面的「源倉庫」挑選並安裝漫畫源（支援 Venera 與 Aidoku）。",

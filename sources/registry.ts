@@ -17,7 +17,7 @@ import { applyGroupOrder, reorderSourceGroups as reorderGroups } from "./groups"
 import * as aidoku from "./aidoku"
 import { aidokuIndexSchema, parseAidokuIndex } from "./aidokuIndex"
 import * as mihon from "./mihon"
-import { loadMihonIndex, mihonIndexSchema } from "./mihonIndex"
+import { jsonMarker, loadMihonIndex, mihonIndexSchema } from "./mihonIndex"
 import * as repositoryStore from "./repository"
 import type { RepositoryKind, RepositoryMeta, StoredRepository } from "./repository"
 import * as store from "./store"
@@ -511,15 +511,14 @@ async function fetchIndexBody(url: string): Promise<Uint8Array> {
 
 function parseIndexBody(body: Uint8Array): unknown {
   try {
-    return JSON.parse(new TextDecoder().decode(body))
+    return JSON.parse(new TextDecoder().decode(body).replace(/^\uFEFF/, "").trimStart())
   } catch {
     throw new Error(t("sources.catalog.repositoryNotArray"))
   }
 }
 
 function kindOfBody(body: Uint8Array): RepositoryKind {
-  const first = body[0]
-  if (first !== 0x5b && first !== 0x7b) return "mihon-index"
+  if (jsonMarker(body) === null) return "mihon-index"
   return detectRepositoryKind(parseIndexBody(body))
 }
 
@@ -553,12 +552,18 @@ export async function addRepository(url: string, kind?: RepositoryKind): Promise
   if (!target) throw new Error(t("sources.repository.urlRequired"))
   const existing = repositoryStore.getRepository(target)
   const loaded = await loadIndex(target, kind ?? existing?.kind)
+  const current = repositoryStore.getRepository(target)
+  if (existing && !current) throw new Error(t("sources.repository.notFound"))
+  const base = current ?? existing
   const now = Date.now()
   const repository: StoredRepository = {
-    url: target,
+    url: base?.url ?? target,
     kind: loaded.kind,
-    name: loaded.name ?? existing?.name ?? repositoryStore.repositoryNameFor(target),
-    addedAt: existing?.addedAt ?? now,
+    name:
+      base && repositoryStore.isCustomRepositoryName(base)
+        ? base.name
+        : loaded.name ?? base?.name ?? repositoryStore.repositoryNameFor(target),
+    addedAt: base?.addedAt ?? now,
     fetchedAt: now,
     entries: loaded.entries,
   }
@@ -575,8 +580,13 @@ export async function refreshRepository(url: string): Promise<StoredRepository> 
     return await addRepository(url)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    repositoryStore.saveRepository({ ...existing, error: message })
-    log("warning", "sources", `倉庫 ${existing.name} 重新整理失敗`, message)
+    const current = repositoryStore.getRepository(url)
+    if (current) {
+      repositoryStore.saveRepository({ ...current, error: message })
+      log("warning", "sources", `倉庫 ${current.name} 重新整理失敗`, message)
+    } else {
+      log("info", "sources", `倉庫 ${existing.name} 已刪除，丟棄重新整理結果`)
+    }
     throw error
   }
 }

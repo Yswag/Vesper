@@ -90,10 +90,15 @@ export function indexUrlOf(url: string): string {
 }
 
 export function compareVersion(a: string, b: string): number {
-  const norm = (value: string) => value.split(/[.\-]/).slice(0, 3).map(part => parseInt(part, 10) || 0)
+  const norm = (value: string) =>
+    value
+      .split(/[.\-]/)
+      .slice(0, Math.max(3, value.split("-")[0].split(".").length))
+      .map(part => parseInt(part, 10) || 0)
   const left = norm(a)
   const right = norm(b)
-  for (let i = 0; i < 3; i++) {
+  const length = Math.max(left.length, right.length)
+  for (let i = 0; i < length; i++) {
     if ((left[i] ?? 0) !== (right[i] ?? 0)) return (left[i] ?? 0) - (right[i] ?? 0)
   }
   return 0

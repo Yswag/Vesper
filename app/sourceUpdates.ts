@@ -13,7 +13,7 @@ import {
   type InstallResult,
   type InstalledSource,
 } from "../sources/registry"
-import { listRepositories, repositoryKey, subscribeRepositories, type StoredRepository } from "../sources/repository"
+import { getRepository, listRepositories, repositoryKey, subscribeRepositories, type StoredRepository } from "../sources/repository"
 import { offline } from "./updates"
 
 export const SOURCE_CHECK_TTL = 24 * 60 * 60 * 1000
@@ -91,7 +91,8 @@ export interface SourceCheckResult {
   offline: boolean
 }
 
-let inFlight: Promise<SourceCheckResult> | null = null
+const activeFetches = new Map<string, Promise<StoredRepository>>()
+let activeChecks = 0
 
 export interface SourceCheckOptions {
   force?: boolean
@@ -101,11 +102,7 @@ export interface SourceCheckOptions {
 }
 
 export function checkSourceUpdates(options: SourceCheckOptions = {}): Promise<SourceCheckResult> {
-  if (inFlight) return inFlight
-  inFlight = runCheck(options).finally(() => {
-    inFlight = null
-  })
-  return inFlight
+  return runCheck(options)
 }
 
 async function runCheck({ force = false, now = Date.now(), pro = hasPro(), repositories }: SourceCheckOptions): Promise<SourceCheckResult> {
@@ -119,14 +116,31 @@ async function runCheck({ force = false, now = Date.now(), pro = hasPro(), repos
   if (targets.length === 0) return { checked: 0, failed: [], offline: false }
   if (await offline()) return { checked: 0, failed: [], offline: true }
 
-  const results = await Promise.allSettled(targets.map(repository => refreshRepository(repository.url)))
-  const failed = results.flatMap((result, index) =>
-    result.status === "rejected"
-      ? [{ repository: targets[index], message: result.reason instanceof Error ? result.reason.message : String(result.reason) }]
-      : []
-  )
-  log("info", "sources", `檢查源更新：${targets.length} 個倉庫，${failed.length} 個失敗，${availableSourceUpdates(pro).length} 個可更新`)
-  return { checked: targets.length, failed, offline: false }
+  activeChecks += 1
+  try {
+    const promises = targets.map(repository => {
+      const key = repositoryKey(repository.url)
+      const existing = activeFetches.get(key)
+      if (existing) return existing
+      const task = refreshRepository(repository.url)
+      activeFetches.set(key, task)
+      task.catch(() => {
+        if (activeFetches.get(key) === task) activeFetches.delete(key)
+      })
+      return task
+    })
+    const results = await Promise.allSettled(promises)
+    const failed = results.flatMap((result, index) =>
+      result.status === "rejected" && getRepository(targets[index].url) !== undefined
+        ? [{ repository: targets[index], message: result.reason instanceof Error ? result.reason.message : String(result.reason) }]
+        : []
+    )
+    log("info", "sources", `檢查源更新：${targets.length} 個倉庫，${failed.length} 個失敗，${availableSourceUpdates(pro).length} 個可更新`)
+    return { checked: targets.length, failed, offline: false }
+  } finally {
+    activeChecks -= 1
+    if (activeChecks === 0) activeFetches.clear()
+  }
 }
 
 

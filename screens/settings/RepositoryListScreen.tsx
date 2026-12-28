@@ -31,6 +31,7 @@ import {
   type RepositoryEntryStatus,
 } from "../../sources/registry"
 import {
+  getRepository,
   listRepositories,
   removeRepository,
   repositoryNameFor,
@@ -61,33 +62,34 @@ export function RepositoryListScreen({ initialQuery = "" }: { initialQuery?: str
 
     let finished = 0
     setRefreshProgress({ current: 0, total: list.length })
-
-    const tasks = list.map(async repo => {
-      try {
-        await Promise.race([
-          refreshRepository(repo.url),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error(t("settings.repos.timeout"))), 8000)
-          ),
-        ])
-      } finally {
-        finished++
-        setRefreshProgress({ current: finished, total: list.length })
-      }
-    })
-
-    const results = await Promise.allSettled(tasks)
-    setRefreshProgress(null)
-
-    const failed = results.filter(r => r.status === "rejected").length
-    const success = results.filter(r => r.status === "fulfilled").length
-    if (failed > 0) {
-      setStatus({
-        kind: "ready",
-        text: t("settings.repos.refreshPartial", { done: success, failed }),
+    try {
+      const tasks = list.map(async repo => {
+        try {
+          await Promise.race([
+            refreshRepository(repo.url),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error(t("settings.repos.timeout"))), 8000)
+            ),
+          ])
+        } finally {
+          finished++
+          setRefreshProgress({ current: finished, total: list.length })
+        }
       })
-    } else {
-      setStatus({ kind: "ready", text: t("settings.repos.refreshAll", { n: success }) })
+
+      const results = await Promise.allSettled(tasks)
+      const failed = results.filter(r => r.status === "rejected").length
+      const success = results.filter(r => r.status === "fulfilled").length
+      if (failed > 0) {
+        setStatus({
+          kind: "error",
+          text: t("settings.repos.refreshPartial", { done: success, failed }),
+        })
+      } else {
+        setStatus({ kind: "ready", text: t("settings.repos.refreshAll", { n: success }) })
+      }
+    } finally {
+      setRefreshProgress(null)
     }
   }
 
@@ -141,10 +143,7 @@ export function RepositoryListScreen({ initialQuery = "" }: { initialQuery?: str
       confirmLabel: t("common.save"),
       cancelLabel: t("common.cancel"),
     })
-    if (nextName === null) return
-    const trimmed = nextName.trim()
-    if (!trimmed) return
-    saveRepository({ ...repository, name: trimmed })
+    renameRepository(repository, nextName)
   }
 
   async function handleDelete(repository: StoredRepository) {
@@ -314,6 +313,16 @@ export function RepositoryListScreen({ initialQuery = "" }: { initialQuery?: str
       {status ? <NoticeBanner tone={statusTone(status.kind)} text={status.text} /> : null}
     </PageScroll>
   )
+}
+
+export function renameRepository(repository: StoredRepository, input: string | null | undefined): boolean {
+  if (typeof input !== "string") return false
+  const trimmed = input.trim()
+  if (!trimmed) return false
+  const current = getRepository(repository.url)
+  if (!current) return false
+  saveRepository({ ...current, name: trimmed })
+  return true
 }
 
 function repositoryLabel(repository: StoredRepository): { title: string; owner: string } {
