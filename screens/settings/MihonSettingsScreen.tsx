@@ -26,8 +26,9 @@ import {
   type MihonPreference,
   type MihonPreferenceValues,
 } from "../../sources/mihonPrefs"
-import { findSource, reloadRegistry, type InstalledSource } from "../../sources/registry"
+import { findSource, subscribeSources, type InstalledSource } from "../../sources/registry"
 import { MihonDialogSheet } from "./MihonDialogSheet"
+import { SourceNotFound } from "./SourceNotFound"
 
 const ICON: Record<string, string> = {
   select: "list.bullet",
@@ -58,9 +59,9 @@ function createSession(source: InstalledSource | undefined): PreferenceSession {
 }
 
 export function MihonSettingsScreen({ sourceKey }: { sourceKey: string }) {
-  useSubscription(subscribeLocale)
-  const [source, setSource] = useState<InstalledSource | undefined>(undefined)
-  const [loaded, setLoaded] = useState(false)
+  useSubscription(subscribeLocale, subscribeSources)
+  const source = findSource(sourceKey)
+  const present = source !== undefined
   const [nodes, setNodes] = useState<MihonPreference[] | null>(null)
   const [values, setValues] = useState<MihonPreferenceValues>({})
   const [status, setStatus] = useState<StatusNotice | null>(null)
@@ -85,28 +86,28 @@ export function MihonSettingsScreen({ sourceKey }: { sourceKey: string }) {
       setNodes([])
       setStatus({ kind: "error", text: error instanceof Error ? error.message : String(error) })
     } finally {
-      if (session.open) {
-        setBusy(false)
-        setLoaded(true)
-      }
+      if (session.open) setBusy(false)
     }
   }
 
   useEffect(() => {
-    reloadRegistry()
     const current = findSource(sourceKey)
     const session = createSession(current)
     sessionRef.current = session
-    setSource(current)
     setNodes(null)
     setValues({})
-    setLoaded(false)
+    setStatus(null)
+    setBusy(false)
     if (current) void load(session)
-    else setLoaded(true)
     return () => {
       session.open = false
     }
-  }, [sourceKey])
+  }, [sourceKey, present])
+
+  useEffect(() => {
+    const session = sessionRef.current
+    if (session.open && session.source !== source) session.source = source
+  }, [source])
 
   function pumpWrites(session: PreferenceSession): void {
     if (session.writing || !session.source) return
@@ -196,17 +197,7 @@ export function MihonSettingsScreen({ sourceKey }: { sourceKey: string }) {
   const total = nodes ? countOf(nodes) : 0
 
   function content() {
-    if (!loaded) return <SkeletonCardGroups />
-    if (!source) {
-      return (
-        <EmptyState
-          variant="page"
-          icon="questionmark.circle"
-          title={t("settings.sourceDetail.notFound")}
-          detail={t("settings.sourceDetail.notFoundDetail")}
-        />
-      )
-    }
+    if (!source) return <SourceNotFound />
     if (!nodes) return <SkeletonCardGroups />
     if (nodes.length === 0) {
       if (status?.kind === "error") {

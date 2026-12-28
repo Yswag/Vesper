@@ -1,10 +1,9 @@
-import { Divider, Navigation, NavigationLink, VStack, useEffect, useState } from "scripting"
+import { Divider, Navigation, NavigationLink, VStack } from "scripting"
 
 import { Chip } from "../../design/chip"
 import { Card, CardGroup, PageScroll } from "../../design/layout"
 import { IconRow, InfoRow, ToggleRow, rowSeparatorInset } from "../../design/rows"
-import { EmptyState, NoticeBanner } from "../../design/status"
-import { SkeletonCardGroups } from "../../design/skeleton"
+import { NoticeBanner } from "../../design/status"
 import { toneText } from "../../design/tokens"
 import { useSubscription } from "../../app/useSubscription"
 import { subscribe as subscribeLocale, t } from "../../i18n"
@@ -12,15 +11,15 @@ import {
   accountSpec,
   findSource,
   hasAidokuSettings,
-  reloadRegistry,
+  reloadSource,
   setSourceEnabled,
   sourceKindOf,
   subscribeSources,
   uninstallSource,
-  type InstalledSource,
   type SourceKind,
 } from "../../sources/registry"
 import { getRepository, repositoryNameFor } from "../../sources/repository"
+import { SourceNotFound } from "./SourceNotFound"
 import { AidokuSettingsScreen } from "./AidokuSettingsScreen"
 import { SourceAccountScreen } from "./SourceAccountScreen"
 import { SourceSettingsScreen } from "./SourceSettingsScreen"
@@ -32,36 +31,14 @@ function sourceKindLabel(kind: SourceKind): string {
 }
 
 export function SourceDetailScreen({ sourceKey }: { sourceKey: string }) {
-  useSubscription(subscribeLocale)
+  useSubscription(subscribeLocale, subscribeSources)
   const dismiss = Navigation.useDismiss()
-  const [source, setSource] = useState<InstalledSource | undefined>(undefined)
-  const [loaded, setLoaded] = useState(false)
-
-  useEffect(() => {
-    reloadRegistry()
-    setSource(findSource(sourceKey))
-    setLoaded(true)
-  }, [sourceKey])
-
-  useEffect(() => subscribeSources(() => setSource(findSource(sourceKey))), [sourceKey])
-
-  if (!loaded) {
-    return (
-      <PageScroll title={t("settings.sourceDetail.title")}>
-        <SkeletonCardGroups />
-      </PageScroll>
-    )
-  }
+  const source = findSource(sourceKey)
 
   if (!source) {
     return (
       <PageScroll title={t("settings.sourceDetail.title")}>
-        <EmptyState
-          variant="page"
-          icon="questionmark.circle"
-          title={t("settings.sourceDetail.notFound")}
-          detail={t("settings.sourceDetail.notFoundDetail")}
-        />
+        <SourceNotFound />
       </PageScroll>
     )
   }
@@ -78,10 +55,7 @@ export function SourceDetailScreen({ sourceKey }: { sourceKey: string }) {
           <Chip
             icon="arrow.clockwise"
             text={t("common.retry")}
-            onTap={() => {
-              reloadRegistry()
-              setSource(findSource(sourceKey))
-            }}
+            onTap={() => reloadSource(sourceKey)}
           />
         </VStack>
       ) : null}
@@ -92,10 +66,7 @@ export function SourceDetailScreen({ sourceKey }: { sourceKey: string }) {
           icon="power"
           title={t("settings.sourceDetail.enable")}
           value={source.enabled}
-          onChanged={enabled => {
-            setSourceEnabled(sourceKey, enabled)
-            setSource(findSource(sourceKey))
-          }}
+          onChanged={enabled => setSourceEnabled(sourceKey, enabled)}
         />
 
         {source.settingsSpecs && source.settingsSpecs.length > 0 ? (

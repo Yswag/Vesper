@@ -12,7 +12,6 @@ import {
   Toggle,
   VStack,
   ZStack,
-  useEffect,
   useState,
   type VirtualNode,
 } from "scripting"
@@ -24,14 +23,12 @@ import { useSubscription } from "../../app/useSubscription"
 import { Card, CardGroup, PageScroll } from "../../design/layout"
 import { IconRow, InfoRow, rowSeparatorInset, toggleTint } from "../../design/rows"
 import { EmptyState, NoticeBanner } from "../../design/status"
-import { SkeletonCardGroups } from "../../design/skeleton"
 import { palette, rowPadding } from "../../design/tokens"
 import { subscribe as subscribeLocale, t } from "../../i18n"
 import { packageIdOf } from "../../sources/mihon"
 import {
   allSources,
   hasMihonSettings,
-  reloadRegistry,
   setSourceEnabled,
   subscribeSources,
   uninstallSource,
@@ -48,24 +45,10 @@ function groupOf(packageKey: string): SourceGroup | undefined {
 export function ExtensionDetailScreen({ packageKey }: { packageKey: string }) {
   useSubscription(subscribeLocale, subscribeContentLanguages, subscribeSources, subscribeSourceUpdates)
   const dismiss = Navigation.useDismiss()
-  const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState<"check" | "update" | "remove" | null>(null)
   const [message, setMessage] = useState<ExtensionCheckMessage | null>(null)
 
-  useEffect(() => {
-    reloadRegistry()
-    setLoaded(true)
-  }, [packageKey])
-
   const group = groupOf(packageKey)
-
-  if (!loaded) {
-    return (
-      <PageScroll title={t("settings.extensionDetail.title")}>
-        <SkeletonCardGroups />
-      </PageScroll>
-    )
-  }
 
   if (!group) {
     return (

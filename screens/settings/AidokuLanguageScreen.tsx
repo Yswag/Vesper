@@ -1,24 +1,28 @@
-import { Divider, VStack, useEffect, useState } from "scripting"
+import { Divider, VStack } from "scripting"
 
 import { languageName } from "../../app/languageNames"
 import { useSubscription } from "../../app/useSubscription"
 import { CardGroup, PageScroll } from "../../design/layout"
 import { OptionRow, rowSeparatorInset } from "../../design/rows"
 import { subscribe as subscribeLocale, t } from "../../i18n"
-import { findSource, reloadRegistry, updateAidokuSetting, type InstalledSource } from "../../sources/registry"
+import { findSource, subscribeSources, updateAidokuSetting } from "../../sources/registry"
+import { SourceNotFound } from "./SourceNotFound"
 
 export function AidokuLanguageScreen({ sourceKey }: { sourceKey: string }) {
-  const [source, setSource] = useState<InstalledSource | undefined>(undefined)
-  useSubscription(subscribeLocale)
+  useSubscription(subscribeLocale, subscribeSources)
+  const source = findSource(sourceKey)
 
-  useEffect(() => {
-    reloadRegistry()
-    setSource(findSource(sourceKey))
-  }, [sourceKey])
+  if (!source) {
+    return (
+      <PageScroll title={t("settings.aidokuSettings.language")}>
+        <SourceNotFound />
+      </PageScroll>
+    )
+  }
 
-  const spec = source?.settingsSpec
+  const spec = source.settingsSpec
   const languages = spec?.languages ?? []
-  const overrides = source?.stored.settings ?? {}
+  const overrides = source.stored.settings ?? {}
   const stored = Array.isArray(overrides.languages) ? overrides.languages.map(value => String(value ?? "")) : null
   const selected = stored ?? spec?.defaultLanguages ?? []
 
@@ -35,7 +39,6 @@ export function AidokuLanguageScreen({ sourceKey }: { sourceKey: string }) {
         languages.filter(value => next.includes(value))
       )
     }
-    setSource(findSource(sourceKey))
   }
 
   return (

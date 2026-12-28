@@ -15,7 +15,6 @@ import {
   rowSeparatorInset,
 } from "../../design/rows"
 import { EmptyState, NoticeBanner, statusTone, type StatusNotice } from "../../design/status"
-import { SkeletonCardGroups } from "../../design/skeleton"
 import { rowPadding } from "../../design/tokens"
 import { hostOf } from "../../engine/cookies"
 import { useSubscription } from "../../app/useSubscription"
@@ -29,14 +28,14 @@ import {
   logoutAidokuBasic,
   logoutAidokuOAuth,
   logoutAidokuWebview,
-  reloadRegistry,
+  reloadSource,
   resetAidokuSettings,
   notifyAidokuSource,
   subscribeSources,
   updateAidokuSetting,
-  type InstalledSource,
 } from "../../sources/registry"
 import { AidokuWebLoginScreen } from "./AidokuWebLoginScreen"
+import { SourceNotFound } from "./SourceNotFound"
 import { AidokuOAuthScreen } from "./AidokuOAuthScreen"
 import { AidokuLanguageScreen } from "./AidokuLanguageScreen"
 import { AidokuEditableList, AidokuListScreen, listValuesOf } from "./AidokuListScreen"
@@ -101,39 +100,27 @@ export function numberPlan(
 }
 
 export function AidokuSettingsScreen({ sourceKey }: { sourceKey: string }) {
-  useSubscription(subscribeLocale)
-  const [source, setSource] = useState<InstalledSource | undefined>(undefined)
-  const [loaded, setLoaded] = useState(false)
+  useSubscription(subscribeLocale, subscribeSources)
+  const source = findSource(sourceKey)
   const [status, setStatus] = useState<StatusNotice | null>(null)
   const [runningKey, setRunningKey] = useState<string | null>(null)
 
   useEffect(() => {
-    reloadRegistry()
-    setSource(findSource(sourceKey))
     setStatus(null)
-    setLoaded(true)
   }, [sourceKey])
-
-  useEffect(() => subscribeSources(() => setSource(findSource(sourceKey))), [sourceKey])
 
   const spec = source?.settingsSpec
   const overrides = source?.stored.settings ?? {}
   const hasContent = Boolean(spec && (spec.groups.length > 0 || spec.languages.length > 1))
 
-  function refresh() {
-    setSource(findSource(sourceKey))
-  }
-
   function apply(id: string, value: unknown) {
     if (value === overrides[id]) return
     updateAidokuSetting(sourceKey, id, value)
-    refresh()
     setStatus({ kind: "ready", text: t("settings.aidokuSettings.saved") })
   }
 
   function login(settingKey: string, username: string, password: string) {
     loginAidokuBasic(sourceKey, settingKey, username, password)
-    refresh()
     setStatus({ kind: "ready", text: t("settings.aidokuSettings.loggedIn") })
   }
 
@@ -151,8 +138,7 @@ export function AidokuSettingsScreen({ sourceKey }: { sourceKey: string }) {
     setStatus({ kind: "loading", text: t("common.inProgress", { label: item.title }) })
     try {
       if (item.notification) await notifyAidokuSource(sourceKey, item.notification)
-      reloadRegistry()
-      refresh()
+      reloadSource(sourceKey)
       setStatus({ kind: "ready", text: t("settings.shared.done", { label: item.title }) })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -173,7 +159,6 @@ export function AidokuSettingsScreen({ sourceKey }: { sourceKey: string }) {
       ),
       modalPresentationStyle: "fullScreen",
     })
-    refresh()
     const next = findSource(sourceKey)
     if (next?.stored.settings?.[item.key] === "logged_in") {
       setStatus({ kind: "ready", text: t("settings.aidokuSettings.loggedIn") })
@@ -189,7 +174,6 @@ export function AidokuSettingsScreen({ sourceKey }: { sourceKey: string }) {
       ),
       modalPresentationStyle: "fullScreen",
     })
-    refresh()
     const next = findSource(sourceKey)
     if (hasOAuthToken(next?.stored.settings?.[item.key])) {
       setStatus({ kind: "ready", text: t("settings.aidokuSettings.loggedIn") })
@@ -200,7 +184,6 @@ export function AidokuSettingsScreen({ sourceKey }: { sourceKey: string }) {
     if (isWebLoginMethod(method)) logoutAidokuWebview(sourceKey, settingKey)
     else if (method === "oauth") logoutAidokuOAuth(sourceKey, settingKey)
     else logoutAidokuBasic(sourceKey, settingKey)
-    refresh()
     setStatus({ kind: "ready", text: t("settings.aidokuSettings.loggedOut") })
   }
 
@@ -212,8 +195,15 @@ export function AidokuSettingsScreen({ sourceKey }: { sourceKey: string }) {
     })
     if (!ok) return
     resetAidokuSettings(sourceKey)
-    refresh()
     setStatus({ kind: "ready", text: t("settings.aidokuSettings.resetDone") })
+  }
+
+  if (!source) {
+    return (
+      <PageScroll title={t("settings.aidokuSettings.title")}>
+        <SourceNotFound />
+      </PageScroll>
+    )
   }
 
   return (
@@ -233,9 +223,7 @@ export function AidokuSettingsScreen({ sourceKey }: { sourceKey: string }) {
         </CardGroup>
       ) : null}
 
-      {!loaded ? (
-        <SkeletonCardGroups />
-      ) : !hasContent || !spec ? (
+      {!hasContent || !spec ? (
         <EmptyState variant="page" icon="slider.horizontal.3" title={t("settings.aidokuSettings.empty")} />
       ) : (
         spec.groups.map((group, index) => (

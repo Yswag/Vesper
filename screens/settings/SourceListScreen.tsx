@@ -15,7 +15,7 @@ import { cardBackground, pageSpacing, palette, sourceIconSize, toneText } from "
 import { SourceAvatar } from "../../components/SourceAvatar"
 import { appDataRoot, hasFileAccess } from "../../engine/fs"
 import { subscribe as subscribeLocale, t } from "../../i18n"
-import { allSources, reloadRegistry, reorderSourceGroups, subscribeSources, uninstallSource } from "../../sources/registry"
+import { allSources, reorderSourceGroups, subscribeSources, uninstallSource } from "../../sources/registry"
 import { groupIdOf, groupSources, type SourceGroup } from "../../sources/groups"
 import { listRepositories, subscribeRepositories } from "../../sources/repository"
 import { RepositoryListScreen } from "./RepositoryListScreen"
@@ -75,8 +75,6 @@ export function SourceListScreen() {
       if (sameOrder(keys, toRows().map(row => row.id))) return
       if (!reorderSourceGroups(keys)) refreshSources()
     }
-    reloadRegistry()
-    refreshSources()
     refreshRepositories()
     rows.subscribe(persistOrder)
     const offSources = subscribeSources(refreshSources)

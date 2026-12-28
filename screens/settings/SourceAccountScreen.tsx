@@ -2,33 +2,28 @@ import { Divider, HStack, Image, ProgressView, Text, VStack, useEffect, useState
 import { CardGroup, PageScroll } from "../../design/layout"
 import { ActionRow, FormInputRow, InfoRow, TextInputRow, rowSeparatorInset } from "../../design/rows"
 import { EmptyState, NoticeBanner, statusTone, type StatusNotice } from "../../design/status"
-import { SkeletonCardGroups } from "../../design/skeleton"
 import { radius, rect } from "../../design/tokens"
 import { useTint } from "../../app/theme"
 import { useSubscription } from "../../app/useSubscription"
 import { subscribe as subscribeLocale, t } from "../../i18n"
-import { accountSpec, findSource, loginWithCookies, loginWithPassword, loginWithWebview, logoutSource, reloadRegistry, type AccountSpec, type InstalledSource } from "../../sources/registry"
+import { accountSpec, findSource, loginWithCookies, loginWithPassword, loginWithWebview, logoutSource, subscribeSources } from "../../sources/registry"
+import { SourceNotFound } from "./SourceNotFound"
 
 export function SourceAccountScreen({ sourceKey }: { sourceKey: string }) {
-  useSubscription(subscribeLocale)
+  useSubscription(subscribeLocale, subscribeSources)
   const tint = useTint()
-  const [source, setSource] = useState<InstalledSource | undefined>(undefined)
-  const [spec, setSpec] = useState<AccountSpec | null>(null)
-  const [values, setValues] = useState<string[]>([])
+  const source = findSource(sourceKey)
+  const spec = source ? accountSpec(source) : null
+  const [values, setValues] = useState<string[]>(() => (spec ? spec.cookieFields.map(() => "") : []))
   const [account, setAccount] = useState("")
   const [password, setPassword] = useState("")
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<StatusNotice | null>(null)
-  const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
-    reloadRegistry()
     const found = findSource(sourceKey)
-    setSource(found)
     const detected = found ? accountSpec(found) : null
-    setSpec(detected)
     setValues(detected ? detected.cookieFields.map(() => "") : [])
-    setLoaded(true)
   }, [sourceKey])
 
   async function run(label: string, task: () => Promise<string | void>) {
@@ -37,7 +32,6 @@ export function SourceAccountScreen({ sourceKey }: { sourceKey: string }) {
     try {
       const message = await task()
       setStatus(message ? { kind: "ready", text: message } : null)
-      setSource(findSource(sourceKey))
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       setStatus({ kind: "error", text: t("common.failed", { message }) })
@@ -49,22 +43,29 @@ export function SourceAccountScreen({ sourceKey }: { sourceKey: string }) {
 
   const login = t("settings.shared.login")
   const logout = t("settings.shared.logout")
-  const loggedIn = source?.stored.loggedIn === true
+
+  if (!source) {
+    return (
+      <PageScroll title={login}>
+        <SourceNotFound />
+      </PageScroll>
+    )
+  }
+
+  const loggedIn = source.stored.loggedIn === true
   const unsupported = spec !== null && !spec.supportsPassword && spec.cookieFields.length === 0 && !spec.webviewUrl
 
   return (
     <PageScroll title={login}>
       {status ? <NoticeBanner tone={statusTone(status.kind)} text={status.text} /> : null}
 
-      {!loaded ? (
-        <SkeletonCardGroups />
-      ) : !spec ? (
+      {!spec ? (
         <EmptyState variant="page" icon="person.crop.circle" title={t("settings.account.noLoginNeeded")} />
       ) : loggedIn ? (
         <CardGroup title={t("settings.shared.loggedIn")} footnote={t("settings.account.logoutFootnote")}>
           <InfoRow
             label={t("settings.shared.account")}
-            value={source?.stored.accountName ?? t("settings.shared.loggedIn")}
+            value={source.stored.accountName ?? t("settings.shared.loggedIn")}
           />
           <Divider padding={{ leading: rowSeparatorInset }} />
           <ActionRow

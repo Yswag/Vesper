@@ -1,4 +1,4 @@
-import { Button, Divider, HStack, Image, Spacer, Text, VStack, useEffect, useState } from "scripting"
+import { Button, Divider, HStack, Image, Spacer, Text, VStack } from "scripting"
 
 import { useSubscription } from "../../app/useSubscription"
 import { CardGroup, PageScroll } from "../../design/layout"
@@ -6,7 +6,8 @@ import { ActionRow } from "../../design/rows"
 import { rowPadding } from "../../design/tokens"
 import { subscribe as subscribeLocale, t } from "../../i18n"
 import type { AidokuSettingItem } from "../../sources/aidoku"
-import { findSource, reloadRegistry, updateAidokuSetting, type InstalledSource } from "../../sources/registry"
+import { findSource, subscribeSources, updateAidokuSetting } from "../../sources/registry"
+import { SourceNotFound } from "./SourceNotFound"
 
 export function listValuesOf(item: AidokuSettingItem, overrides: Record<string, unknown>): string[] {
   const raw = item.key && item.key in overrides ? overrides[item.key] : item.default
@@ -68,20 +69,22 @@ export function AidokuEditableList({
 }
 
 export function AidokuListScreen({ sourceKey, item }: { sourceKey: string; item: AidokuSettingItem }) {
-  const [source, setSource] = useState<InstalledSource | undefined>(undefined)
-  useSubscription(subscribeLocale)
+  useSubscription(subscribeLocale, subscribeSources)
+  const source = findSource(sourceKey)
 
-  useEffect(() => {
-    reloadRegistry()
-    setSource(findSource(sourceKey))
-  }, [sourceKey])
+  if (!source) {
+    return (
+      <PageScroll title={item.title}>
+        <SourceNotFound />
+      </PageScroll>
+    )
+  }
 
-  const overrides = source?.stored.settings ?? {}
+  const overrides = source.stored.settings ?? {}
   const values = listValuesOf(item, overrides)
 
   function change(next: string[]) {
     updateAidokuSetting(sourceKey, item.key, next)
-    setSource(findSource(sourceKey))
   }
 
   return (

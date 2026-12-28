@@ -1,4 +1,4 @@
-import { Button, Device, Divider, NavigationLink, ZStack, useEffect, useState } from "scripting"
+import { Button, Device, Divider, NavigationLink, ZStack, useState } from "scripting"
 
 import { ExitToolbar } from "../../components/ExitToolbar"
 import {
@@ -25,7 +25,7 @@ import { clearSourceIconCache } from "../../engine/sourceicons"
 import { formatBytes } from "../../engine/format"
 import { translateModels, translateResultBytes } from "../../engine/translate/index"
 import { LOCALE_IDS, subscribe as subscribeLocale, t } from "../../i18n"
-import { allSources, reloadRegistry, subscribeSources } from "../../sources/registry"
+import { allSources, subscribeSources } from "../../sources/registry"
 import { listDownloads, subscribeDownloads } from "../../sources/downloads"
 import {
   ContentLanguageScreen,
@@ -39,7 +39,7 @@ import {
 import scriptJson from "../../script.json"
 
 export function SettingsScreen() {
-  const refresh = useSubscription(subscribeSources, subscribeSourceUpdates, subscribeDownloads, subscribeLocale, subscribeContentLanguages)
+  useSubscription(subscribeSources, subscribeSourceUpdates, subscribeDownloads, subscribeLocale, subscribeContentLanguages)
   const choice = useThemeChoice()
   const comp = findComposition(choice.composition)
   const pal = findPalette(choice.palette)
@@ -53,11 +53,6 @@ export function SettingsScreen() {
     void pageCacheUsage().then(setPageStats)
     void translateResultBytes().then(setTranslationBytes)
   }
-
-  useEffect(() => {
-    reloadRegistry()
-    refresh()
-  }, [])
 
   const installed = allSources().length
   const localeSetting = getLocaleSetting()
