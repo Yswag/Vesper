@@ -33,7 +33,7 @@ function messageOf(error: unknown): string {
 export function SourceWebViewScreen({ sourceKey, title }: { sourceKey: string; title: string }) {
   useSubscription(subscribeLocale)
   const webRef = useRef<MihonWebView | null>(null)
-  if (!webRef.current) webRef.current = new MihonWebView(new WebViewController({ ephemeral: true }))
+  if (!webRef.current) webRef.current = new MihonWebView(new WebViewController())
   const web = webRef.current
   const controller = web.controller
   const aliveRef = useRef(true)

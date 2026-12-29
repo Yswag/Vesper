@@ -28,7 +28,7 @@ export function isEmptyJar(jar: MihonJar): boolean {
   return Object.keys(jar).length === 0
 }
 
-function scopeMatches(scope: string, host: string): boolean {
+export function scopeMatches(scope: string, host: string): boolean {
   if (!host) return false
   return scope.startsWith(".") ? domainMatchesHost(scope, host) : bareHost(scope) === host
 }
