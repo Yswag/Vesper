@@ -10,6 +10,7 @@
 //     log: (level, msg) => {},         // optional
 //     evalJs: (src) => jsonString,     // optional, for app.cash.quickjs
 //     sleep: (ms) => {},               // optional SYNC sleep (replaces busy-wait in poll_oneoff)
+//     webview: (reqJson) => respJson,  // optional SYNC android.webkit.WebView bridge (see README)
 //   });
 //   const value = vm.call('open', { apkBase64 });   // throws DexvmError on ok:false
 
@@ -44,7 +45,7 @@ function decoder() {
   return _decoder;
 }
 
-export async function createDexvm({ wasmBytes, http, log, evalJs, sleep } = {}) {
+export async function createDexvm({ wasmBytes, http, log, evalJs, sleep, webview } = {}) {
   if (!wasmBytes) throw new Error('createDexvm: wasmBytes is required');
   let instance = null;
   let cryptoObj = globalThis.crypto;
@@ -291,6 +292,17 @@ export async function createDexvm({ wasmBytes, http, log, evalJs, sleep } = {}) 
         }
         return writeToWasm(String(reply));
       },
+      webview(reqPtr, reqLen) {
+        let reply;
+        try {
+          const out = webview(readStr(reqPtr, reqLen));
+          reply = typeof out === 'string' ? out : JSON.stringify(out ?? {});
+        } catch (e) {
+          reply = JSON.stringify({ error: 'host webview threw: ' + (e && e.message ? e.message : e) });
+        }
+        return writeToWasm(reply);
+      },
+      has_webview: () => (typeof webview === 'function' ? 1 : 0),
     },
     wasi_snapshot_preview1: wasi,
   };
