@@ -118,6 +118,15 @@ function sleepSync(ms) {
   xhr.send(JSON.stringify({ ms }))
 }
 
+function webviewSync(requestJson) {
+  const xhr = new XMLHttpRequest()
+  xhr.open("POST", "/mihon/webview", false)
+  xhr.setRequestHeader("Content-Type", "application/json")
+  xhr.send(JSON.stringify({ sourceKey, request: JSON.parse(requestJson) }))
+  if (xhr.status !== 200) return JSON.stringify({ error: `host answered ${xhr.status}` })
+  return xhr.responseText
+}
+
 function note(level, message) {
   logCount += 1
   lastLog = String(message || "")
@@ -147,7 +156,7 @@ async function load(prefs, userAgent) {
   const wasm = await response.arrayBuffer()
   const wasmAt = Date.now()
 
-  vm = await createDexvm({ wasmBytes: wasm, http: proxySync, log: note, evalJs, sleep: sleepSync })
+  vm = await createDexvm({ wasmBytes: wasm, http: proxySync, log: note, evalJs, sleep: sleepSync, webview: webviewSync })
   lastFootprint = 0
   vmHandle = null
   const instanceAt = Date.now()

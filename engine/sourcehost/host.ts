@@ -9,9 +9,12 @@ import { isCloudflareChallenge } from "../cloudflareDetect"
 import { dexvmAssets } from "../mihon/dexvm"
 import { mihonUserAgent } from "../mihon/network"
 import { delay, timerAfter, timerEvery, type TimerHandle } from "../timers"
+import { closeWebViews, handleWebViewRequest, openWebViews, webViewTime } from "./webviewSession"
 
 const CALL_TIMEOUT_MS = 15_000
 const LOAD_TIMEOUT_MS = 30_000
+const WEBVIEW_TASK_LIMIT_MS = 60_000
+const WEBVIEW_RECHECK_MS = 1_000
 const PROXY_TIMEOUT_MS = 15_000
 const START_TIMEOUT_MS = 5_000
 const IMAGE_TIMEOUT_MS = 30_000
@@ -721,6 +724,17 @@ export function mihonSleepTotal(): number {
   return mihonSleeps
 }
 
+async function mihonWebViewResponse(request: HttpRequest): Promise<HttpResponse> {
+  const payload = jsonBody(request)
+  const sourceKey = sourceKeyOf(payload)
+  if (!sourceKey || !slots.has(sourceKey) || !payload.request || typeof payload.request !== "object") {
+    return HttpResponse.badRequest()
+  }
+  const reply = await handleWebViewRequest(sourceKey, payload.request)
+  if (!slots.has(sourceKey)) void closeWebViews(sourceKey)
+  return staticResponse(new TextEncoder().encode(JSON.stringify(reply)), "application/json; charset=utf-8")
+}
+
 const BATCH_CONCURRENCY = 6
 
 async function proxyBatchResponse(request: HttpRequest): Promise<HttpResponse> {
@@ -835,6 +849,7 @@ async function ensureServer(): Promise<number> {
   })
   instance.registerAsyncHandler("/proxy", proxyResponse)
   instance.registerAsyncHandler("/mihon/sleep", mihonSleepResponse)
+  instance.registerAsyncHandler("/mihon/webview", mihonWebViewResponse)
   instance.registerAsyncHandler("/proxy-batch", proxyBatchResponse)
   instance.registerAsyncHandler("/settings", async request => {
     const payload = jsonBody(request)
@@ -990,13 +1005,27 @@ async function runTask(sourceKey: string, startScript: (id: number) => string, t
     reject: error => complete(error),
   }
   taskWaiters.set(id, waiter)
-  timer = timerAfter(() => {
-    complete(new SourceWorkerError(`${label} timed out after ${timeoutMs}ms`, waiter.epoch))
-  }, timeoutMs)
-  if (timer === null) {
-    complete(new SourceWorkerError(`${label} timed out after ${timeoutMs}ms`, waiter.epoch))
-    return await result
+  const startedAt = Date.now()
+  const webViewBefore = webViewTime(sourceKey)
+  const timeLeft = (): number => {
+    const webViewSpent = webViewTime(sourceKey) - webViewBefore
+    if (webViewSpent === 0) return 0
+    const limit = Math.max(timeoutMs, WEBVIEW_TASK_LIMIT_MS)
+    const allowed = Math.min(limit, timeoutMs + webViewSpent)
+    const left = startedAt + allowed - Date.now()
+    if (left > 0 || openWebViews(sourceKey) === 0) return left
+    return Math.min(WEBVIEW_RECHECK_MS, startedAt + limit - Date.now())
   }
+  const watch = (ms: number): void => {
+    timer = timerAfter(() => {
+      const left = timeLeft()
+      if (left > 0) watch(left)
+      else complete(new SourceWorkerError(`${label} timed out after ${timeoutMs}ms`, waiter.epoch))
+    }, ms)
+    if (timer === null) complete(new SourceWorkerError(`${label} timed out after ${timeoutMs}ms`, waiter.epoch))
+  }
+  watch(timeoutMs)
+  if (settled) return await result
   awake = keepAwake()
   function untilSettled<T>(operation: Promise<T>): Promise<T> {
     return Promise.race([
@@ -1118,6 +1147,7 @@ async function dropWorker(sourceKey: string, workerEpoch?: number): Promise<void
   if (!matchesWorkerEpoch(sourceKey, workerEpoch)) return
   const droppedJobs = sourcePendingJobs(sourceKey)
   slots.delete(sourceKey)
+  void closeWebViews(sourceKey)
   loadedKeys.delete(sourceKey)
   loadingKeys.delete(sourceKey)
   pendingJobs.delete(sourceKey)
@@ -1148,6 +1178,7 @@ function forgetLostWorker(sourceKey: string, workerEpoch?: number): void {
     if (slot && slot.epoch !== workerEpoch) return
   }
   slots.delete(sourceKey)
+  void closeWebViews(sourceKey)
   loadedKeys.delete(sourceKey)
   pendingJobs.delete(sourceKey)
   footprints.delete(sourceKey)
@@ -1489,6 +1520,7 @@ export function resetSourceHost(): Promise<void> {
 
 function teardown(): void {
   slots.clear()
+  void closeWebViews()
   loadedKeys.clear()
   loadingKeys.clear()
   pendingJobs.clear()
